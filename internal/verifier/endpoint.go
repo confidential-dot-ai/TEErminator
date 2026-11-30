@@ -462,7 +462,7 @@ func (e *EndpointAttester) requestBundle(ctx context.Context, nonceB64 string) (
 				Body:       body,
 			}
 		}
-		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %q", resp.StatusCode, body)
 	}
 	return resp, nil
 }
