@@ -3,10 +3,10 @@ package verifier
 // Matched-workload stamp parser, vendored from c8s pkg/ratls: TEErminator does
 // not import the c8s module, so the small .1.5 parser lives here and is kept
 // honest by the golden DER vector shared with c8s and c8s-verify-js
-// (workloadext_test.go). The stamp is placed by CDS in the CA-signed area of
-// the mesh leaf; the mesh CA signature — never the hardware evidence — is what
-// vouches for it, so it may only be read off a leaf whose chain to the
-// committed CA has already been verified.
+// (workloadext_test.go). The stamp is placed by the Trust Authority in the
+// CA-signed area of the mesh leaf; the mesh CA signature — never the hardware
+// evidence — is what vouches for it, so it may only be read off a leaf whose
+// chain to the committed CA has already been verified.
 
 import (
 	"bytes"
@@ -143,8 +143,8 @@ func matchedWorkloadFromCert(cert *x509.Certificate) (*MatchedWorkload, error) {
 	return found, nil
 }
 
-// oidSandboxID is the pod sandbox ID extension CDS stamps on a leaf whose
-// requester presented a sandbox token.
+// oidSandboxID is the pod sandbox ID extension the Trust Authority stamps on a
+// leaf whose requester presented a sandbox token.
 var oidSandboxID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 66378, 1, 4}
 
 // sandboxIDFromCert reads the sandbox ID extension strictly, as c8s's

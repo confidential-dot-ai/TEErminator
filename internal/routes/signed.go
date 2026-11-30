@@ -62,7 +62,7 @@ type Signed struct {
 }
 
 // MaxTokenValidity is the widest exp−iat window of a write token, matching
-// the c8s CDS bound.
+// the c8s Trust Authority bound.
 const MaxTokenValidity = 5 * time.Minute
 
 // VerifySigned verifies env under the operator keys: the write token (see
@@ -83,15 +83,15 @@ func VerifySigned(env Envelope, keys []*ecdsa.PublicKey) (*Signed, error) {
 // c8s's operatorauth.VerifyStored: the signature (ES256, ES384 or ES512)
 // under one of keys, exp−iat within MaxTokenValidity, htm PUT, htu path and
 // pbh against body. It does not compare exp or iat with the clock: the token
-// authorized a write that the c8s CDS checked when it happened, and the
-// written document outlives its token.
+// authorized a write that the c8s Trust Authority checked when it happened,
+// and the written document outlives its token.
 func VerifyWriteToken(keys []*ecdsa.PublicKey, token, path string, body []byte) error {
 	claims, err := verifyToken(keys, token)
 	if err != nil {
 		return err
 	}
-	// Bounding the window keeps a long-lived token, which CDS would refuse,
-	// from authorizing a write here.
+	// Bounding the window keeps a long-lived token, which the Trust Authority
+	// would refuse, from authorizing a write here.
 	iat, iatOK := claims["iat"].(float64)
 	exp, expOK := claims["exp"].(float64)
 	if !iatOK || !expOK {

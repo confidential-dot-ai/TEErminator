@@ -165,8 +165,8 @@ type SessionVerdict struct {
 	// as verified.
 	Partial   bool
 	NotProven []string
-	// SandboxID is the CRI pod sandbox ID CDS stamped on the mesh leaf, ""
-	// when it carries none. CA-vouched, like Stamp.
+	// SandboxID is the CRI pod sandbox ID the Trust Authority stamped on the
+	// mesh leaf, "" when it carries none. CA-vouched, like Stamp.
 	SandboxID string
 	// ComponentSet is the component set the Trust Authority stamped on the
 	// mesh leaf, nil when it carries none. CA-vouched, like Stamp.
