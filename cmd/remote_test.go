@@ -96,13 +96,13 @@ func TestValidateImageManifestFlag(t *testing.T) {
 	}
 }
 
-// TestValidatePinModes covers the pin/mode guard: a platform pin stored on a
-// remote no verifier will ever read looks configured and silently protects
-// nothing, so it is refused at add time rather than at some later verification
-// that never runs.
+// TestValidatePinModes covers the pin/mode guard: a pin stored on a remote no
+// verifier will ever read looks configured and silently protects nothing, so
+// it is refused at add time rather than at some later verification that never
+// runs.
 func TestValidatePinModes(t *testing.T) {
 	flags := []string{"--measurements", "--image-manifest", "--expected-rtmr3", "--operator-pkey", "--rtmr", "--init-data", "--sandbox-id",
-		"--component-set", "--min-tcb", "--tdx-tcb-status", "--route-digest", "--route-operator-key", "--routes-floor",
+		"--workload", "--allowlist", "--component-set", "--min-tcb", "--tdx-tcb-status", "--route-digest", "--route-operator-key", "--routes-floor",
 		"--pin-policy", "--sigstore-trusted-root", "--trust-operator", "--trust-operator-key"}
 	all := make([]pinFlag, len(flags))
 	for i, f := range flags {
@@ -121,6 +121,49 @@ func TestValidatePinModes(t *testing.T) {
 				t.Errorf("validatePinModes(%q, %s) = %v, want an error naming %s", mode, f, err, f)
 			}
 		}
+	}
+}
+
+func TestRemoteAddRefusesWorkloadPinsWithoutAttestLB(t *testing.T) {
+	allowlist, err := filepath.Abs(filepath.Join("..", "internal", "verifier", "testdata", "componentsets", "allowlist.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := [][]string{
+		{"--workload", "c8s-router"},
+		{"--allowlist", allowlist},
+	}
+	modes := map[string][]string{
+		"no mode": nil,
+		"ta-cert": {"--mode", "ta-cert"},
+	}
+	for _, pin := range pins {
+		for modeName, modeArgs := range modes {
+			t.Run(pin[0]+" with "+modeName, func(t *testing.T) {
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				cmd := newRemoteAddCmd("teerm")
+				cmd.SetArgs(slices.Concat([]string{"127.0.0.1:8080", "https://lb.example"}, modeArgs, pin))
+				cmd.SilenceUsage = true
+				if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), pin[0]+" requires --mode attest-lb") {
+					t.Fatalf("remote add %s with %s = %v, want it refused", pin[0], modeName, err)
+				}
+				cfg, err := config.Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(cfg.Remotes) != 0 {
+					t.Errorf("a refused remote was stored: %+v", cfg.Remotes)
+				}
+			})
+		}
+	}
+}
+
+// pflag takes a back-quoted word in a usage string as the name of the flag's value.
+func TestServerNameHelpNamesItsValue(t *testing.T) {
+	usages := newRemoteAddCmd("teerm").Flags().FlagUsages()
+	if !strings.Contains(usages, "--server-name string ") {
+		t.Errorf("--server-name help does not name its value \"string\":\n%s", usages)
 	}
 }
 

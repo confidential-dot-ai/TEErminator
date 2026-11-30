@@ -107,17 +107,17 @@ func validateImageManifestFlag(path string) (string, error) {
 	return abs, nil
 }
 
-// validatePinModes rejects a platform pin stored on a remote that can never
-// enforce it. Only attest-lb verifies hardware evidence, so on any other mode
-// these are inert: the remote reads as configured, and the gap only surfaces
-// much later — if ever — as traffic that was never measured.
+// validatePinModes rejects a pin stored on a remote that can never enforce it.
+// Only attest-lb verifies an attestation, so on any other mode these are inert:
+// the remote reads as configured, and the gap only surfaces much later — if
+// ever — as traffic that was never measured.
 func validatePinModes(mode config.AttestMode, pins []pinFlag) error {
 	if mode == config.AttestEndpoint {
 		return nil
 	}
 	for _, pin := range pins {
 		if pin.value != "" {
-			return fmt.Errorf("%s requires --mode attest-lb: nothing verifies hardware measurements in mode %q, so the pin would be stored but never enforced", pin.flag, mode)
+			return fmt.Errorf("%s requires --mode attest-lb: mode %q does not verify an attestation, so the pin would be stored but never enforced", pin.flag, mode)
 		}
 	}
 	return nil
@@ -252,6 +252,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				{"--rtmr", strings.Join(rtmrs, ",")},
 				{"--init-data", initData},
 				{"--sandbox-id", sandboxID},
+				{"--workload", workload},
+				{"--allowlist", allowlistPath},
 				{"--component-set", strings.Join(componentSets, ",")},
 				{"--min-tcb", minTCB},
 				{"--tdx-tcb-status", strings.Join(tdxTCBStatus, ",")},
@@ -398,7 +400,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&mode, "mode", "", "attestation mode: attest-lb (per-handshake attestation binding the exact serving leaf, over ordinary TLS), ta-cert (Trust Authority certificate pinning, not yet implemented), or empty to disable")
 	f.StringSliceVar(&measurements, "measurements", nil, "accepted launch-digest allowlist (SHA-384, 96 hex chars each), comma-separated; required for attest-lb unless --image-manifest is given (an empty measurement policy is a configuration error, and the two flags are mutually exclusive)")
 	f.StringVar(&discoveryURL, "discovery-url", "", "discovery base URL, reserved for ta-cert (attest-lb always uses the remote's origin)")
-	f.StringVar(&serverName, "server-name", "", fmt.Sprintf("TLS server name (SNI) to validate the upstream certificate against, when the <remote-url> host has no matching SAN — e.g. an LB reached by IP whose cert only has an internal DNS SAN. Defaults to %q when <remote-url> is an IP. Pair with `%s certs add <ca.pem>` to trust the issuing CA", defaultC8sServerName, name))
+	f.StringVar(&serverName, "server-name", "", fmt.Sprintf("TLS server name (SNI) to validate the upstream certificate against, when the <remote-url> host has no matching SAN — e.g. an LB reached by IP whose cert only has an internal DNS SAN. Defaults to %q when <remote-url> is an IP. Pair with '%s certs add <ca.pem>' to trust the issuing CA", defaultC8sServerName, name))
 	f.StringVar(&workload, "workload", "", "workload name the committed mesh leaf's matched-workload stamp must carry (attest-lb)")
 	f.StringVar(&allowlistPath, "allowlist", "", "path to a pinned canonical-allowlist JSON file; hashed exactly as read against the stamp's digest, and the stamped name must resolve in it (attest-lb)")
 	f.StringVar(&imageManifest, "image-manifest", "", "build-artifact manifest of the expected TDX guest image (mrtd, rtmr1, rtmr2, each 96 lowercase hex chars, nested under tdx as the confos build writes them or at the top level; published with the image build); all three registers are pinned exactly against this one manifest, so the guest kernel and rootfs are verified rather than only the firmware. Replaces --measurements rather than adding to it. TDX evidence only — with SNP evidence this is a policy error")

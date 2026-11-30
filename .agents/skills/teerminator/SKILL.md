@@ -28,8 +28,7 @@ with it, follow the README and say in your hand-off that this file is stale.
 ## Rules
 
 - **Always pass `--mode attest-lb`.** A remote without a mode is forwarded with no
-  attestation. `--workload` and `--allowlist` are accepted without the mode and are
-  not enforced.
+  attestation, and `remote add` refuses a pin without the mode.
 - **A remote proves only what its pins require.** A host can launch a genuine TEE of
   its own, so do not treat "a TEE answered" as safe.
 - **Do not weaken a pin to make a check pass.** A failing check is a finding: report
