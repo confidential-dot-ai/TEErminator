@@ -173,7 +173,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     | Flag (config key) | Accepts | Failure |
     |---|---|---|
     | `--pin-policy <sha256:hex, file or seed:…>` (`pinned_policies`, repeatable) | Only these policies, for every history entry and for the policy the mesh leaf was issued under. A file is an allowlist document hashed exactly as read, the bytes `GET /allowlist` serves. A `seed:` entry is a C8s release's allowlist seed, see below | `policy_history_not_pinned` |
-    | `--trust-operator --trust-operator-key <pem-file>` (`trust_operator`, `trust_operator_keys`) | Every history entry, and the policy the mesh leaf was issued under, whose document the Trust Authority (CDS) stores with an operator write token signed under these keys | `policy_history_unsigned` |
+    | `--trust-operator --trust-operator-key <pem-file>` (`trust_operator`, `trust_operator_keys`) | Every history entry, and the policy the mesh leaf was issued under, whose document the Trust Authority stores with an operator write token signed under these keys | `policy_history_unsigned` |
 
     Both fail with `policy_history_absent` when nothing replays: a node that does not
     measure its policies proves nothing about them. `--trust-operator` fetches each
@@ -360,7 +360,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   [`attestation-go`](https://github.com/confidential-dot-ai/attestation-go) verifier
   (`teeverify`), so every platform it supports works here: bare-metal/GCP SNP (binding in
   `report_data`), Azure az-snp (binding in the AK-signed vTPM quote), and the TDX variants.
-- **`ta-cert`** (alias `cds-cert`) — planned Trust Authority certificate pinning; configuring it today fails
+- **`ta-cert`** — planned Trust Authority certificate pinning; configuring it today fails
   closed (requests are blocked before reaching the backend).
 
 ```

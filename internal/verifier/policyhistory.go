@@ -39,8 +39,9 @@ const (
 	PolicyUnchecked = "unchecked"
 )
 
-// allowlistObjects is where CDS serves a stored policy document by digest,
-// and its write token at <digest>/signature. The front door proxies it.
+// allowlistObjects is where the Trust Authority serves a stored policy
+// document by digest, and its write token at <digest>/signature. The front
+// door proxies it.
 const allowlistObjects = "/allowlist/objects/sha256/"
 
 // maxPolicyBytes bounds one fetched policy document, as c8s verify does.
@@ -193,10 +194,11 @@ func (e *EndpointAttester) judgePolicyHistory(ctx context.Context, v *SessionVer
 	return nil
 }
 
-// checkSignedPolicy fetches the policy document digest names from CDS and its
-// stored write token, and requires the bytes to hash to digest and the token
-// to verify under keys for PUT /allowlist over those bytes. The bytes and the
-// token authenticate themselves, so any replica may serve them.
+// checkSignedPolicy fetches the policy document digest names from the Trust
+// Authority and its stored write token, and requires the bytes to hash to
+// digest and the token to verify under keys for PUT /allowlist over those
+// bytes. The bytes and the token authenticate themselves, so any replica may
+// serve them.
 func (e *EndpointAttester) checkSignedPolicy(ctx context.Context, digest string, keys []*ecdsa.PublicKey) error {
 	if e.signed.has(digest) {
 		return nil
@@ -207,7 +209,7 @@ func (e *EndpointAttester) checkSignedPolicy(ctx context.Context, digest string,
 		return fmt.Errorf("policy_history_unsigned: fetch policy %s: %w", digest, err)
 	}
 	if sum := sha256.Sum256(body); hex.EncodeToString(sum[:]) != hexDigest {
-		return fmt.Errorf("allowlist_digest_mismatch: the Trust Authority (CDS) served bytes for %s that hash to sha256:%x", digest, sum)
+		return fmt.Errorf("allowlist_digest_mismatch: the Trust Authority served bytes for %s that hash to sha256:%x", digest, sum)
 	}
 	token, err := e.fetchPolicyObject(ctx, allowlistObjects+hexDigest+"/signature", maxPolicyTokenBytes)
 	if errors.Is(err, errPolicyNotFound) {
