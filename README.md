@@ -500,6 +500,9 @@ tunnels unchanged.
 
 ## Agent skill
 
-[`.claude/skills/teerminator/SKILL.md`](.claude/skills/teerminator/SKILL.md) teaches an
+[`.agents/skills/teerminator/SKILL.md`](.agents/skills/teerminator/SKILL.md) teaches an
 agent to use TEErminator. A pull request that changes a command, a flag, a config key,
 a pin, a verdict or an error message a user acts on updates that file too.
+
+Harnesses that read `.agents/skills` load it from there. Claude Code reads
+`.claude/skills`, where `teerminator` is a symlink to the same directory.
