@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -235,6 +236,10 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			localAddr := args[0]
 			remoteURL := args[1]
+			if err := validateRemoteURL(remoteURL); err != nil {
+				return err
+			}
+			printableURL := config.Remote{Remote: remoteURL}.PrintableURL()
 
 			attestMode, normalized, ok := config.ParseAttestMode(mode)
 			if !ok {
@@ -299,7 +304,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			}
 			// The router routes by the Host header, and a manifest names no IP.
 			if u, err := url.Parse(remoteURL); len(routeKeyFiles) > 0 && (err != nil || net.ParseIP(u.Hostname()) != nil) {
-				return fmt.Errorf("--route-operator-key needs a <remote-url> with a DNS name the route manifest routes, not %q", remoteURL)
+				return fmt.Errorf("--route-operator-key needs a <remote-url> with a DNS name the route manifest routes, not %q", printableURL)
 			}
 			if _, err := verifier.ParseTDXTCBStatuses(tdxTCBStatus); err != nil {
 				return fmt.Errorf("--tdx-tcb-status: %w", err)
@@ -401,7 +406,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			}
 			if defaulted {
 				fmt.Printf("Note: %s is reached by IP and no --server-name was given; defaulting the TLS server name to %q (the standard c8s LB SAN). Pass --server-name (e.g. the IP itself, for a cert with an IP SAN) to override.\n",
-					remoteURL, defaultC8sServerName)
+					printableURL, defaultC8sServerName)
 			}
 			if err := cfg.AddRemote(r); err != nil {
 				return err
@@ -411,9 +416,9 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			}
 
 			if r.Mode != config.AttestNone {
-				fmt.Printf("Added %s -> %s (attestation: %s)\n", localAddr, remoteURL, r.Mode)
+				fmt.Printf("Added %s -> %s (attestation: %s)\n", localAddr, printableURL, r.Mode)
 			} else {
-				fmt.Printf("Added %s -> %s\n", localAddr, remoteURL)
+				fmt.Printf("Added %s -> %s\n", localAddr, printableURL)
 			}
 			return nil
 		},
@@ -460,6 +465,20 @@ func validateTAImagesFlag(path string) (string, error) {
 		return "", fmt.Errorf("--ta-images: %w", err)
 	}
 	return filepath.Abs(path)
+}
+
+func validateRemoteURL(remoteURL string) error {
+	target, err := config.ParseRemoteURL(remoteURL)
+	if err != nil {
+		return fmt.Errorf("invalid <remote-url>: %w", err)
+	}
+	if (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
+		return errors.New("invalid <remote-url>: it needs an http or https scheme and a host")
+	}
+	if target.User != nil {
+		return errors.New("<remote-url> carries a user or password, which TEErminator does not send: store a bearer token with `remote auth`")
+	}
+	return nil
 }
 
 // validateOperatorPkeyFlag checks --operator-pkey holds one P-256 PEM public
@@ -615,7 +634,7 @@ func newRemoteLsCmd() *cobra.Command {
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "#\tLocal\tRemote\tAuth\tStatus")
 			for i, r := range cfg.Remotes {
-				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", i+1, r.Local, r.Remote, r.Auth, r.Status)
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", i+1, r.Local, r.PrintableURL(), r.Auth, r.Status)
 			}
 			return w.Flush()
 		},
