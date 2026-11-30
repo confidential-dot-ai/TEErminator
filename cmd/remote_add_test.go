@@ -160,7 +160,6 @@ func TestRemoteAddStoresRemote(t *testing.T) {
 				ImageManifestPath: files.abs("manifest.json"), ExpectedRTMR3: sha384Hex("ab"),
 				TrustOperator: true, TrustOperatorKeys: files.trustKeys,
 				RouteDigests: []string{sha256Hex("01"), sha256Hex("02")},
-				ServerName:   defaultC8sServerName,
 			},
 		},
 		{
