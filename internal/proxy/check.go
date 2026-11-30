@@ -30,10 +30,14 @@ type CheckResult struct {
 //     reachable (nothing attests the workload), Failed when not.
 //   - ta-cert: Failed — the proxy blocks traffic for it.
 //   - an unknown mode: Failed — the proxy does not start the remote.
+//   - a pin outside attest-lb: Failed — the proxy does not start the remote.
 func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) CheckResult {
 	target, err := config.ParseRemoteURL(r.Remote)
 	if err != nil {
 		return CheckResult{config.StatusFailed, fmt.Sprintf("invalid remote URL: %v", err)}
+	}
+	if err := verifier.RequireAttestLBForPins(r); err != nil {
+		return CheckResult{config.StatusFailed, err.Error() + ": the proxy does not start this remote"}
 	}
 	origin := target.Scheme + "://" + target.Host
 

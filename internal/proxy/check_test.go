@@ -80,6 +80,20 @@ func TestCheckRemote(t *testing.T) {
 		}
 	})
 
+	t.Run("no mode, with a pin -> Failed, and the remote is not contacted", func(t *testing.T) {
+		var hits atomic.Int32
+		pinned := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+		defer pinned.Close()
+
+		res := CheckRemote(ctx, config.Remote{Remote: pinned.URL, WorkloadName: "api"}, caFor(t, pinned))
+		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, "--workload requires --mode attest-lb") {
+			t.Errorf("status = %s (%s), want Failed naming the pin that needs attest-lb", res.Status, res.Detail)
+		}
+		if n := hits.Load(); n != 0 {
+			t.Errorf("the remote received %d requests, want 0", n)
+		}
+	})
+
 	t.Run("attest, backend cannot attest -> Failed", func(t *testing.T) {
 		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestEndpoint}, cas)
 		if res.Status != config.StatusFailed {
