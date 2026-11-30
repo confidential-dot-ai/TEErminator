@@ -185,6 +185,11 @@ func TestFetchAllowlistRejectsBadResponses(t *testing.T) {
 			want:    "returned 403",
 		},
 		{
+			name:    "non-200 with terminal control characters",
+			handler: func(w http.ResponseWriter, _ *http.Request) { http.Error(w, terminalControlBody, http.StatusForbidden) },
+			want:    "returned 403",
+		},
+		{
 			name: "redirect is not followed",
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				http.Redirect(w, r, "https://elsewhere.example/allowlist", http.StatusFound)
@@ -209,6 +214,7 @@ func TestFetchAllowlistRejectsBadResponses(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q, got %v", tc.want, err)
 			}
+			requireNoTerminalControl(t, err)
 		})
 	}
 }

@@ -157,7 +157,7 @@ func FetchAllowlist(ctx context.Context, client *http.Client, baseURL string, st
 	}()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("allowlist fetch: %s returned %d: %s", u.Path, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("allowlist fetch: %s returned %d: %q", u.Path, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	// Checked before the digest so an error page or a captive-portal answer
 	// reads as what it is, instead of as a substituted allowlist.

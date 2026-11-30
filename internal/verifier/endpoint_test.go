@@ -1762,6 +1762,7 @@ func TestAttestLBRefusalMessage(t *testing.T) {
 		{"routes unavailable", http.StatusServiceUnavailable, `{"error":"routes_unavailable","message":"no route manifest is applied yet"}`, "attestation endpoint returned 503"},
 		{"plain text", http.StatusServiceUnavailable, "routes_stale", "attestation endpoint returned 503"},
 		{"other status", http.StatusTooManyRequests, `{"error":"routes_stale"}`, "attestation endpoint returned 429"},
+		{"terminal control characters", http.StatusServiceUnavailable, terminalControlBody, "attestation endpoint returned 503"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1778,6 +1779,18 @@ func TestAttestLBRefusalMessage(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Attest() = %v, want an error containing %q", err, tc.want)
 			}
+			requireNoTerminalControl(t, err)
 		})
+	}
+}
+
+// terminalControlBody is a response body that would redraw a terminal line and
+// start a new one if it were printed as sent.
+const terminalControlBody = "\x1b[2K\rVerified\ntrust specific-cluster"
+
+func requireNoTerminalControl(t *testing.T, err error) {
+	t.Helper()
+	if err != nil && strings.ContainsAny(err.Error(), "\x1b\r\n") {
+		t.Errorf("the error carries the remote's control characters unquoted: %q", err.Error())
 	}
 }
