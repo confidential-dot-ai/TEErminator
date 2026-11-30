@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -48,7 +47,7 @@ forward to it).`,
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
-			results := checkAllRemotes(ctx, cfg)
+			results := proxy.CheckAll(ctx, cfg.Remotes, cfg.Certs)
 
 			if asJSON {
 				err = printStatusJSON(out, cfg.Remotes, results)
@@ -77,20 +76,6 @@ forward to it).`,
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Second, "overall timeout for the checks (they run concurrently)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the results as a JSON array, one object per remote, instead of the table")
 	return cmd
-}
-
-func checkAllRemotes(ctx context.Context, cfg *config.Config) []proxy.CheckResult {
-	results := make([]proxy.CheckResult, len(cfg.Remotes))
-	var wg sync.WaitGroup
-	for i := range cfg.Remotes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i] = proxy.CheckRemote(ctx, cfg.Remotes[i], cfg.Certs)
-		}()
-	}
-	wg.Wait()
-	return results
 }
 
 // unusableRemotesError counts the remotes the proxy refuses to forward to.
