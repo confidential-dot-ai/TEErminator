@@ -67,7 +67,7 @@ forward to it).`,
 					fmt.Println()
 					details = true
 				}
-				fmt.Printf("%s: %s\n", r.Local, results[i].Detail)
+				fmt.Printf("%s: %s\n", r.Local, results[i].Line())
 			}
 
 			if err := cfg.Save(); err != nil {

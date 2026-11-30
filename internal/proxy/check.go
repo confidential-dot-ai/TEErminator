@@ -16,10 +16,24 @@ type CheckResult struct {
 	Status config.TrustStatus
 	// Detail explains the status: measurement, workload, trust mode, the
 	// stamped allowlist version (a claim, labelled as one), and any enforced
-	// platform pins (TDX runtime registers, SNP TCB floor) or policy warnings
-	// for StatusVerified, plus what is not proven for StatusPartial, the
-	// failure reason for StatusFailed.
+	// platform pins (TDX runtime registers, SNP TCB floor) for StatusVerified,
+	// plus what is not proven for StatusPartial, the failure reason for
+	// StatusFailed.
 	Detail string
+	// Warning is a passing verdict's policy gap, in TEErminator's own words.
+	Warning string
+}
+
+// Line is the detail followed by the warning, as one line for a terminal.
+func (r CheckResult) Line() string {
+	if r.Warning == "" {
+		return r.Detail
+	}
+	return r.Detail + " — WARNING: " + r.Warning
+}
+
+func failed(detail string) CheckResult {
+	return CheckResult{Status: config.StatusFailed, Detail: detail}
 }
 
 // CheckRemote actively determines the remote's trust status right now, using
@@ -34,7 +48,7 @@ type CheckResult struct {
 func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) CheckResult {
 	target, err := config.ParseRemoteURL(r.Remote)
 	if err != nil {
-		return CheckResult{config.StatusFailed, fmt.Sprintf("invalid remote URL: %v", err)}
+		return failed(fmt.Sprintf("invalid remote URL: %v", err))
 	}
 	origin := target.Scheme + "://" + target.Host
 
@@ -42,7 +56,7 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 	case config.AttestEndpoint:
 		pinnedCAs, err := parseExtraCAs(extraCAs)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		// Capture the serving leaf first. In ta front-door mode the serving leaf
 		// must chain to the committed mesh CA. In acme mode WebPKI verification proves only
@@ -53,7 +67,7 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 		// probe.
 		webPKITLS, err := upstreamTLSConfig(target, r, extraCAs)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		attestTLS := webPKITLS.Clone()
 		attestTLS.InsecureSkipVerify = true // trust is checked after the mode is attested
@@ -62,38 +76,36 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 		client := &http.Client{Transport: tr}
 		ea, err := verifier.NewEndpointAttester(origin, client, r, pinnedCAs, webPKITLS.RootCAs)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		v, err := ea.Attest(ctx)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		return verdictResult(v, r.Local)
 	case config.AttestNone:
 		tlsCfg, err := upstreamTLSConfig(target, r, extraCAs)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		tr := &http.Transport{TLSClientConfig: tlsCfg}
 		defer tr.CloseIdleConnections()
 		client := &http.Client{Transport: tr, CheckRedirect: doNotFollowRedirects}
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, origin, nil)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return CheckResult{config.StatusFailed, err.Error()}
+			return failed(err.Error())
 		}
 		_ = resp.Body.Close()
 		// Reachable over validated TLS, but nothing attests the workload.
 		return CheckResult{Status: config.StatusUntrusted}
 	case config.AttestTACert:
-		return CheckResult{config.StatusFailed,
-			fmt.Sprintf("attestation mode %q is not implemented: the proxy blocks all traffic for this remote", r.Mode)}
+		return failed(fmt.Sprintf("attestation mode %q is not implemented: the proxy blocks all traffic for this remote", r.Mode))
 	default:
-		return CheckResult{config.StatusFailed,
-			fmt.Sprintf("unknown attestation mode %q: the proxy does not start this remote", r.Mode)}
+		return failed(fmt.Sprintf("unknown attestation mode %q: the proxy does not start this remote", r.Mode))
 	}
 }
 
@@ -160,11 +172,10 @@ func verdictResult(v *verifier.SessionVerdict, local string) CheckResult {
 		detail += fmt.Sprintf(", revision %d", v.RouteRevision)
 	}
 	detail += ")"
-	if v.Warning != "" {
-		detail += " — WARNING: " + v.Warning
-	}
+	status := config.StatusVerified
 	if v.Partial {
-		return CheckResult{config.StatusPartial, detail + " — NOT PROVEN: " + strings.Join(v.NotProven, "; ")}
+		status = config.StatusPartial
+		detail += " — NOT PROVEN: " + strings.Join(v.NotProven, "; ")
 	}
-	return CheckResult{config.StatusVerified, detail}
+	return CheckResult{Status: status, Detail: detail, Warning: v.Warning}
 }
