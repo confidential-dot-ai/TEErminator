@@ -1,10 +1,11 @@
 //go:build unix && !aix
 
-package cmd
+package mcpserver
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,7 +19,7 @@ import (
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 )
 
-// mcpChildEnv makes the test binary run `teerminator mcp` instead of the tests.
+// mcpChildEnv makes the test binary serve MCP over its stdio instead of running the tests.
 const mcpChildEnv = "TEERMINATOR_TEST_MCP_CHILD"
 
 const strayLine = "stray line from a logger that holds os.Stdout"
@@ -33,10 +34,7 @@ func TestMain(m *testing.M) {
 func runMCPChild() int {
 	// stray stands for a logger that captured os.Stdout before the server started.
 	stray := os.Stdout
-	root := newRootCmd()
-	SetupCommands(root, DefaultName, StartOptions{})
-	root.SetArgs([]string{"mcp"})
-	err := root.Execute()
+	err := ServeStdio(context.Background(), "test")
 	fmt.Fprintln(stray, strayLine)
 	if err != nil {
 		return 1
@@ -44,8 +42,8 @@ func runMCPChild() int {
 	return 0
 }
 
-// TestMCPStdoutCarriesOnlyProtocolFrames runs `teerminator mcp` as a child
-// process, calls both tools, closes stdin and reads every stdout line.
+// TestMCPStdoutCarriesOnlyProtocolFrames serves MCP from a child process,
+// calls both tools, closes stdin and reads every stdout line.
 func TestMCPStdoutCarriesOnlyProtocolFrames(t *testing.T) {
 	failing := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer failing.Close()
@@ -59,10 +57,7 @@ func TestMCPStdoutCarriesOnlyProtocolFrames(t *testing.T) {
 		{"a failing remote", []config.Remote{{Local: "127.0.0.1:8080", Remote: failing.URL}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", dir)
-			t.Setenv("HOME", dir)
-			t.Setenv("AppData", dir)
+			useConfigDir(t)
 			if tc.remotes != nil {
 				if err := (&config.Config{Remotes: tc.remotes}).Save(); err != nil {
 					t.Fatal(err)
@@ -103,7 +98,7 @@ func TestMCPStdoutCarriesOnlyProtocolFrames(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := child.Wait(); err != nil {
-				t.Fatalf("teerminator mcp exited with %v after stdin closed; stderr:\n%s", err, stderr.String())
+				t.Fatalf("the MCP child exited with %v after stdin closed; stderr:\n%s", err, stderr.String())
 			}
 			if !strings.Contains(stderr.String(), strayLine) {
 				t.Fatalf("stderr does not hold the stray write; stderr:\n%s", stderr.String())
