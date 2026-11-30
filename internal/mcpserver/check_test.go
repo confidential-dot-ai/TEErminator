@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/proxy"
 )
 
 func TestCheckRemotesPairsEachResultWithItsRemote(t *testing.T) {
@@ -84,6 +85,17 @@ func TestCheckRemotesDialsOnlyTheSelectedRemote(t *testing.T) {
 	}
 }
 
+func TestCheckedRemotesCarryTheVerdictWarning(t *testing.T) {
+	const warning = "the guest kernel is unmeasured"
+	checked := checkedRemotes(
+		[]config.Remote{{Local: "127.0.0.1:8080"}},
+		[]proxy.CheckResult{{Status: config.StatusVerified, Detail: "measurement a1", Warning: warning}},
+	)
+	if got := checked[0]; got.Status != config.StatusVerified || got.Warning != warning {
+		t.Errorf("checked remote = %+v, want Verified with warning %q", got, warning)
+	}
+}
+
 // TestUntrustedDetailIsBoundedASCII has the remote choose a long non-ASCII
 // attest-lb version, which the check's detail quotes back.
 func TestUntrustedDetailIsBoundedASCII(t *testing.T) {
@@ -114,6 +126,9 @@ func TestUntrustedDetailIsBoundedASCII(t *testing.T) {
 	detail := got.Remotes[0].UntrustedDetail
 	if got.Remotes[0].Status != config.StatusFailed || !isASCII(detail) {
 		t.Fatalf("status %s, detail %q: want Failed with an ASCII detail", got.Remotes[0].Status, detail)
+	}
+	if got.Remotes[0].Warning != "" {
+		t.Errorf("warning = %q, want none: the remote's text belongs in untrusted_detail", got.Remotes[0].Warning)
 	}
 	text, err := strconv.Unquote(detail)
 	if err != nil {

@@ -121,7 +121,7 @@ func printStatusTable(out io.Writer, remotes []config.Remote, results []proxy.Ch
 			fmt.Fprintln(out)
 			details = true
 		}
-		fmt.Fprintf(out, "%s: %s\n", r.Local, results[i].Detail)
+		fmt.Fprintf(out, "%s: %s\n", r.Local, results[i].Line())
 	}
 	return nil
 }
@@ -132,6 +132,8 @@ type checkedRemote struct {
 	Mode   string             `json:"mode"`
 	Status config.TrustStatus `json:"status"`
 	Detail string             `json:"detail"`
+	// Warning is TEErminator's own caveat on a Verified or Partial status.
+	Warning string `json:"warning"`
 }
 
 func printStatusJSON(out io.Writer, remotes []config.Remote, results []proxy.CheckResult) error {
@@ -143,6 +145,7 @@ func printStatusJSON(out io.Writer, remotes []config.Remote, results []proxy.Che
 			Mode:   modeName(r),
 			Status: results[i].Status,
 			Detail: results[i].Detail,
+			Warning: results[i].Warning,
 		}
 	}
 	return json.NewEncoder(out).Encode(checked)

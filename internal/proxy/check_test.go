@@ -124,10 +124,21 @@ func TestVerdictResult(t *testing.T) {
 	if got := verdictResult(v, "127.0.0.1:8080"); got.Status != config.StatusVerified {
 		t.Errorf("verdictResult(full) status = %s, want %s", got.Status, config.StatusVerified)
 	}
+	v.Warning = "the guest kernel is unmeasured"
+	warned := verdictResult(v, "127.0.0.1:8080")
+	if warned.Status != config.StatusVerified || warned.Warning != v.Warning || strings.Contains(warned.Detail, v.Warning) {
+		t.Errorf("verdictResult(warned) = %+v, want Verified with the warning in its own field only", warned)
+	}
+	if line := warned.Line(); !strings.HasSuffix(line, " — WARNING: "+v.Warning) {
+		t.Errorf("Line() = %q, want the detail followed by the warning", line)
+	}
 	v.Partial, v.NotProven = true, []string{"the node's policy history"}
 	got := verdictResult(v, "127.0.0.1:8080")
 	if got.Status != config.StatusPartial || !strings.Contains(got.Detail, "NOT PROVEN: the node's policy history") || !strings.Contains(got.Detail, "policy history unchecked") {
 		t.Errorf("verdictResult(partial) = %+v, want Partial naming what is not proven", got)
+	}
+	if got.Warning != v.Warning {
+		t.Errorf("verdictResult(partial) warning = %q, want %q", got.Warning, v.Warning)
 	}
 }
 
