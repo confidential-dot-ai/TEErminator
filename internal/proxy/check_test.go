@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,6 +62,24 @@ func TestCheckRemote(t *testing.T) {
 		}
 	})
 
+	t.Run("no mode, redirecting -> Untrusted, and the target is not contacted", func(t *testing.T) {
+		var targetHits atomic.Int32
+		redirectTarget := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			targetHits.Add(1)
+		}))
+		defer redirectTarget.Close()
+		redirecting := httptest.NewTLSServer(http.RedirectHandler(redirectTarget.URL, http.StatusFound))
+		defer redirecting.Close()
+
+		res := CheckRemote(ctx, config.Remote{Remote: redirecting.URL}, caFor(t, redirecting))
+		if res.Status != config.StatusUntrusted {
+			t.Errorf("status = %s (%s), want Untrusted: the remote answered", res.Status, res.Detail)
+		}
+		if n := targetHits.Load(); n != 0 {
+			t.Errorf("the redirect target received %d requests, want 0", n)
+		}
+	})
+
 	t.Run("attest, backend cannot attest -> Failed", func(t *testing.T) {
 		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestEndpoint}, cas)
 		if res.Status != config.StatusFailed {
@@ -75,6 +94,13 @@ func TestCheckRemote(t *testing.T) {
 		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestTACert}, cas)
 		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, "not implemented") {
 			t.Fatalf("status = %s (%s), want Failed with a not-implemented detail", res.Status, res.Detail)
+		}
+	})
+
+	t.Run("unknown mode -> Failed, named as unknown", func(t *testing.T) {
+		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: "cds-cert"}, cas)
+		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, `unknown attestation mode "cds-cert"`) {
+			t.Fatalf("status = %s (%s), want Failed naming the unknown mode", res.Status, res.Detail)
 		}
 	})
 

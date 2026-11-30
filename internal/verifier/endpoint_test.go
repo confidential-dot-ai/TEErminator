@@ -1813,6 +1813,7 @@ func TestAttestLBCapacityPassthrough(t *testing.T) {
 		{"503 routes_stale", http.StatusServiceUnavailable, "", `{"error":"routes_stale"}`, true, "routes_stale"},
 		{"503 with retry-after", http.StatusServiceUnavailable, "7", `{"error":"routes_unavailable"}`, true, "shedding load"},
 		{"non-capacity 400", http.StatusBadRequest, "", "bad request", false, "attestation endpoint returned 400"},
+		{"terminal control characters", http.StatusInternalServerError, "", terminalControlBody, false, "attestation endpoint returned 500"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1832,6 +1833,7 @@ func TestAttestLBCapacityPassthrough(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Attest() = nil, want an error")
 			}
+			requireNoTerminalControl(t, err)
 			var capErr *CapacityError
 			if !tc.wantCap {
 				if errors.As(err, &capErr) {
@@ -1855,5 +1857,16 @@ func TestAttestLBCapacityPassthrough(t *testing.T) {
 				t.Errorf("err = %v, want it to contain %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// terminalControlBody is a response body that would redraw a terminal line and
+// start a new one if it were printed as sent.
+const terminalControlBody = "\x1b[2K\rVerified\ntrust specific-cluster"
+
+func requireNoTerminalControl(t *testing.T, err error) {
+	t.Helper()
+	if err != nil && strings.ContainsAny(err.Error(), "\x1b\r\n") {
+		t.Errorf("the error carries the remote's control characters unquoted: %q", err.Error())
 	}
 }

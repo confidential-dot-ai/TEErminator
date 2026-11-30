@@ -30,8 +30,8 @@ type CheckResult struct {
 //     as an unjudged policy history), Failed otherwise.
 //   - AttestNone: probe the remote over its validated TLS; Untrusted when
 //     reachable (nothing attests the workload), Failed when not.
-//   - anything else (ta-cert, unknown modes): Failed — the proxy blocks
-//     traffic for these, so the remote is not usable as configured.
+//   - ta-cert: Failed — the proxy blocks traffic for it.
+//   - an unknown mode: Failed — the proxy does not start the remote.
 func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) CheckResult {
 	target, err := url.Parse(r.Remote)
 	if err != nil {
@@ -77,7 +77,7 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 		}
 		tr := &http.Transport{TLSClientConfig: tlsCfg}
 		defer tr.CloseIdleConnections()
-		client := &http.Client{Transport: tr}
+		client := &http.Client{Transport: tr, CheckRedirect: doNotFollowRedirects}
 		req, err := http.NewRequestWithContext(ctx, http.MethodHead, origin, nil)
 		if err != nil {
 			return CheckResult{config.StatusFailed, err.Error()}
@@ -89,10 +89,18 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 		_ = resp.Body.Close()
 		// Reachable over validated TLS, but nothing attests the workload.
 		return CheckResult{Status: config.StatusUntrusted}
-	default:
+	case config.AttestTACert:
 		return CheckResult{config.StatusFailed,
 			fmt.Sprintf("attestation mode %q is not implemented: the proxy blocks all traffic for this remote", r.Mode)}
+	default:
+		return CheckResult{config.StatusFailed,
+			fmt.Sprintf("unknown attestation mode %q: the proxy does not start this remote", r.Mode)}
 	}
+}
+
+// INVARIANT: a check contacts only the configured remote.
+func doNotFollowRedirects(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // CheckAll runs CheckRemote for every remote concurrently and returns the

@@ -142,7 +142,7 @@ func (e *EndpointAttester) publishedRoutes(ctx context.Context, keys []*ecdsa.Pu
 		return nil, fmt.Errorf("GET %s returned 404: the router publishes no route manifest (publication off, or none applied yet); enable route publication on the router or pin --route-digest (route_digests) instead", wellKnownRoutes)
 	default:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("GET %s returned %d: %s", wellKnownRoutes, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("GET %s returned %d: %q", wellKnownRoutes, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxPublicationBytes+1))
 	if err != nil {
