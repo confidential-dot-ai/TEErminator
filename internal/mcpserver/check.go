@@ -28,6 +28,7 @@ type checkedRemote struct {
 	Local           string             `json:"local"`
 	Remote          string             `json:"remote"`
 	Status          config.TrustStatus `json:"status"`
+	Warning         string             `json:"warning"`
 	UntrustedDetail string             `json:"untrusted_detail"`
 }
 
@@ -87,6 +88,7 @@ func checkedRemotes(remotes []config.Remote, results []proxy.CheckResult) []chec
 			Local:           r.Local,
 			Remote:          r.Remote,
 			Status:          results[i].Status,
+			Warning:         results[i].Warning,
 			UntrustedDetail: asUntrustedDetail(results[i].Detail),
 		}
 	}

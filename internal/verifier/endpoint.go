@@ -183,6 +183,7 @@ func (v *SessionVerdict) demote(notProven string) {
 }
 
 // addWarning appends w to the verdict's warning, keeping any earlier one.
+// INVARIANT: w holds no text the remote chose; MCP clients are told to trust it.
 func (v *SessionVerdict) addWarning(w string) {
 	if v.Warning != "" {
 		v.Warning += "; "
