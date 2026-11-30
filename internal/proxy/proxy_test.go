@@ -1430,6 +1430,88 @@ func TestFailedAttestationRetriedSoon(t *testing.T) {
 	}
 }
 
+// rejectingAttester fails every attestation with err.
+type rejectingAttester struct{ err error }
+
+func (a rejectingAttester) Attest(context.Context) (*verifier.SessionVerdict, error) {
+	return nil, a.err
+}
+
+func TestLogsNameTheRemoteWithoutURLCredentials(t *testing.T) {
+	logs := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	var refusal atomic.Value
+	refusal.Store("")
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if code := refusal.Load().(string); code != "" {
+			http.Error(w, code, http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer backend.Close()
+	const remoteURL = "https://user:userinfo-secret@lb.example/v1?key=query-secret"
+	request := func(tr *h3Transport) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", backend.URL, nil)
+		if resp, err := tr.RoundTrip(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	requireLogged := func(message string) {
+		t.Helper()
+		if !strings.Contains(logs.String(), message) {
+			t.Fatalf("no %q line was logged:\n%s", message, logs.String())
+		}
+	}
+
+	passing, _ := refusalTransport(t, backend, bytes.Repeat([]byte{0x42}, 32), strings.Repeat("ab", 32))
+	passing.remote.Remote = remoteURL
+	request(passing)
+	requireLogged("attestation verified")
+	refusal.Store(routesStale)
+	request(passing)
+	requireLogged("its route manifest is stale")
+	refusal.Store(bindingExpired)
+	request(passing)
+	requireLogged("router refused the attested session")
+	requireLogged("retrying the request under a new attestation")
+
+	failing, _ := refusalTransport(t, backend, nil, "")
+	failing.remote.Remote = remoteURL
+	failing.ea = rejectingAttester{errors.New("evidence rejected")}
+	request(failing)
+	requireLogged("attestation verification failed")
+
+	busy, _ := refusalTransport(t, backend, nil, "")
+	busy.remote.Remote = remoteURL
+	busy.ea = rejectingAttester{&verifier.CapacityError{StatusCode: http.StatusTooManyRequests}}
+	request(busy)
+	requireLogged("front door shedding load")
+
+	partial, attester := refusalTransport(t, backend, nil, "")
+	partial.remote.Remote = remoteURL
+	attester.partial = true
+	request(partial)
+	requireLogged("attestation partial")
+
+	outgoing, _ := http.NewRequest("GET", remoteURL, nil)
+	proxyErrorHandler(httptest.NewRecorder(), outgoing, errors.New("upstream reset"))
+	requireLogged("proxy error")
+
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "remote=") && !strings.Contains(strings.TrimSuffix(line, "\n")+" ", "remote=https://lb.example/v1 ") {
+			t.Errorf("a log line names the remote by another form than https://lb.example/v1: %s", line)
+		}
+		if strings.Contains(line, "userinfo-secret") || strings.Contains(line, "query-secret") {
+			t.Errorf("a log line repeats a credential from the remote URL: %s", line)
+		}
+	}
+}
+
 // TestConcurrentRequestsShareAttestation: requests that find no fresh verdict
 // wait for one attestation rather than each starting their own, which would
 // run into C8s's per-client attestation limit.
