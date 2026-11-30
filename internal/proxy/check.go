@@ -29,7 +29,7 @@ type CheckResult struct {
 //     as an unjudged policy history), Failed otherwise.
 //   - AttestNone: probe the remote over its validated TLS; Untrusted when
 //     reachable (nothing attests the workload), Failed when not.
-//   - anything else (cds-cert, unknown modes): Failed — the proxy blocks
+//   - anything else (ta-cert, unknown modes): Failed — the proxy blocks
 //     traffic for these, so the remote is not usable as configured.
 func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) CheckResult {
 	target, err := url.Parse(r.Remote)
@@ -44,8 +44,8 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 		if err != nil {
 			return CheckResult{config.StatusFailed, err.Error()}
 		}
-		// Capture the serving leaf first. In cds mode the serving leaf must chain
-		// to the committed mesh CA. In acme mode WebPKI verification proves only
+		// Capture the serving leaf first. In ta front-door mode the serving leaf
+		// must chain to the committed mesh CA. In acme mode WebPKI verification proves only
 		// the certificate's name and issuance — the TEE proof comes from the
 		// hardware evidence, which binds the exact serving leaf and the
 		// front-door mode into the attested transcript (host-visible `webpki`

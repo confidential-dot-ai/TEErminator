@@ -30,7 +30,7 @@ func TestParseAttestMode(t *testing.T) {
 		{"attest-lb", AttestEndpoint, false, true},
 		{"attest", AttestEndpoint, true, true}, // legacy spelling
 		{"ta-cert", AttestTACert, false, true},
-		{"cds-cert", AttestCDSCert, false, true}, // pre-rename spelling, kept as given
+		{"cds-cert", "", false, false},
 		{"bogus", "", false, false},
 	} {
 		mode, normalized, ok := ParseAttestMode(tc.in)
@@ -66,38 +66,56 @@ func TestLoadNormalizesLegacyAttestMode(t *testing.T) {
 	}
 }
 
-// TestTACertModeRoundTrip: both Trust Authority certificate spellings load and
-// save as written, so a config shared with an older binary keeps working.
+// TestLoadKeepsRemovedCDSCertModeAsWritten: a stored cds-cert is not read as
+// ta-cert, so the proxy refuses it as a mode it does not know.
+func TestLoadKeepsRemovedCDSCertModeAsWritten(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","auth":"None","status":"Unknown","mode":"cds-cert"}]}`)
+	if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Remotes) != 1 || cfg.Remotes[0].Mode != "cds-cert" {
+		t.Fatalf("remotes = %+v, want one remote still in mode cds-cert", cfg.Remotes)
+	}
+}
+
+// TestTACertModeRoundTrip: the Trust Authority certificate mode loads and
+// saves as written.
 func TestTACertModeRoundTrip(t *testing.T) {
-	for _, mode := range []AttestMode{AttestTACert, AttestCDSCert} {
-		t.Run(string(mode), func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", dir)
-			if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			raw := []byte(`{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","mode":"` + string(mode) + `"}]}`)
-			if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := Load()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := cfg.Remotes[0].Mode; got != mode {
-				t.Fatalf("Load() mode = %q, want %q", got, mode)
-			}
-			if err := cfg.Save(); err != nil {
-				t.Fatal(err)
-			}
-			again, err := Load()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := again.Remotes[0].Mode; got != mode {
-				t.Errorf("Load() after Save() mode = %q, want %q", got, mode)
-			}
-		})
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte(`{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","mode":"ta-cert"}]}`)
+	if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Remotes[0].Mode; got != AttestTACert {
+		t.Fatalf("Load() mode = %q, want %q", got, AttestTACert)
+	}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Remotes[0].Mode; got != AttestTACert {
+		t.Errorf("Load() after Save() mode = %q, want %q", got, AttestTACert)
 	}
 }
 

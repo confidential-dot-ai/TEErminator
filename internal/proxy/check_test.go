@@ -71,8 +71,8 @@ func TestCheckRemote(t *testing.T) {
 		}
 	})
 
-	t.Run("cds-cert (unimplemented) -> Failed", func(t *testing.T) {
-		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestCDSCert}, cas)
+	t.Run("ta-cert (unimplemented) -> Failed", func(t *testing.T) {
+		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestTACert}, cas)
 		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, "not implemented") {
 			t.Fatalf("status = %s (%s), want Failed with a not-implemented detail", res.Status, res.Detail)
 		}
