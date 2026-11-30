@@ -6,6 +6,8 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,3 +127,66 @@ func sha256Of(b []byte) []byte {
 }
 
 func hexOf(b []byte) string { return hex.EncodeToString(b) }
+
+func setAlone(t *testing.T, field string) config.Remote {
+	t.Helper()
+	var r config.Remote
+	v := reflect.ValueOf(&r).Elem().FieldByName(field)
+	switch v.Interface().(type) {
+	case string:
+		v.SetString("x")
+	case []string:
+		v.Set(reflect.ValueOf([]string{"x"}))
+	case bool:
+		v.SetBool(true)
+	case config.AuthType, config.TrustStatus, config.AttestMode:
+		v.SetString("x")
+	case *config.TCBFloor:
+		v.Set(reflect.ValueOf(&config.TCBFloor{Bootloader: 1}))
+	case *config.CertPin:
+		v.Set(reflect.ValueOf(&config.CertPin{}))
+	default:
+		t.Fatalf("remote field %s has type %s: teach setAlone to set it", field, v.Type())
+	}
+	return r
+}
+
+// TestEveryRemoteFieldIsAPinOrNamedAsNone fails when a field is added to a
+// remote without deciding whether it is a pin that needs attest-lb.
+func TestEveryRemoteFieldIsAPinOrNamedAsNone(t *testing.T) {
+	notPins := []string{"Local", "Remote", "Auth", "Status", "Token", "Mode", "DiscoveryURL", "ServerName", "Pin"}
+	removedPins := []string{"StaticAllowlist", "InitData"}
+	for _, field := range reflect.VisibleFields(reflect.TypeOf(config.Remote{})) {
+		for _, mode := range []config.AttestMode{config.AttestNone, config.AttestTACert} {
+			r := setAlone(t, field.Name)
+			if field.Name != "Mode" {
+				r.Mode = mode
+			}
+			err := RequireAttestLBForPins(r)
+			if slices.Contains(notPins, field.Name) {
+				if err != nil {
+					t.Errorf("%s alone in mode %q = %v, want it accepted: it is not a pin", field.Name, r.Mode, err)
+				}
+				continue
+			}
+			wantErr := "requires --mode attest-lb"
+			if slices.Contains(removedPins, field.Name) {
+				wantErr = "no longer supported"
+			}
+			if err == nil || !strings.Contains(err.Error(), wantErr) {
+				t.Errorf("%s alone in mode %q = %v, want it refused with %q", field.Name, r.Mode, err, wantErr)
+			}
+		}
+		r := setAlone(t, field.Name)
+		r.Mode = config.AttestEndpoint
+		if err := RequireAttestLBForPins(r); err != nil {
+			t.Errorf("%s alone in attest-lb = %v, want it accepted", field.Name, err)
+		}
+	}
+}
+
+func TestAnAllZeroTCBFloorIsNotAPin(t *testing.T) {
+	if err := RequireAttestLBForPins(config.Remote{MinTCB: &config.TCBFloor{}}); err != nil {
+		t.Errorf("an all-zero min_tcb with no mode = %v, want it accepted: it gates nothing", err)
+	}
+}
