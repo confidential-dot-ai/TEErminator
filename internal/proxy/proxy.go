@@ -83,7 +83,7 @@ func Start(ctx context.Context, localAddr, remoteURL, token string) (*Tunnel, er
 
 // StartWithOptions is Start with explicit attestation enforcement options.
 func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Options) (*Tunnel, error) {
-	target, err := url.Parse(remoteURL)
+	target, err := config.ParseRemoteURL(remoteURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing remote URL: %w", err)
 	}
@@ -446,7 +446,7 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 		t.cache.Invalidate(t.remoteKey)
 		t.dropPinned(leaf)
 		slog.Warn("upstream TLS leaf changed since attestation; dropping response",
-			"mode", t.remote.Mode, "url", req.URL.String())
+			"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "path", req.URL.Path)
 		return nil, fmt.Errorf("attestation binding broken for %s: upstream TLS leaf changed (re-attest required)", host)
 	}
 	if expect == nil || resp.StatusCode != http.StatusServiceUnavailable {
@@ -467,7 +467,7 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 		}
 		t.dropPinned(leaf)
 		slog.Info("router refused the attested session; re-attesting on the next request",
-			"mode", t.remote.Mode, "remote", t.remote.Remote, "code", code)
+			"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "code", code)
 	case routesStale:
 		// Attesting again cannot help while the route manifest is stale.
 		t.logStale(expect)
@@ -483,7 +483,7 @@ func (t *h3Transport) logStale(expect *verifier.Expect) {
 	}
 	t.staleLogged = expect
 	slog.Warn("router refuses new attested sessions: its route manifest is stale",
-		"mode", t.remote.Mode, "remote", t.remote.Remote, "code", routesStale)
+		"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "code", routesStale)
 }
 
 // attestCall is one attestation shared by the requests that wait for it.
@@ -537,7 +537,7 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 	if err != nil {
 		t.cache.RecordFailure(t.remoteKey, started, err)
 		slog.Warn("attestation verification failed; refusing to forward",
-			"mode", t.remote.Mode, "remote", t.remote.Remote, "error", err)
+			"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "error", err)
 		return [32]byte{}, nil, fmt.Errorf("attestation verification failed: %w", err)
 	}
 	expect := &verifier.Expect{Route: v.RouteDigest}
@@ -551,7 +551,7 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 			return [32]byte{}, nil, fmt.Errorf("attestation previously failed for %s", t.remoteKey)
 		}
 	}
-	attrs := []any{"mode", t.remote.Mode, "remote", t.remote.Remote,
+	attrs := []any{"mode", t.remote.Mode, "remote", t.remote.PrintableURL(),
 		"measurement", v.Measurement, "trust", v.TrustMode, "route_digest", v.RouteDigest, "route_check", v.RouteCheck, "route_revision", v.RouteRevision,
 		"policy_check", v.PolicyCheck, "partial", v.Partial, "not_proven", v.NotProven}
 	if v.ComponentSet != nil {

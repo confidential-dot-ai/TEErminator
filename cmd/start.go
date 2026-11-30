@@ -213,15 +213,15 @@ func (d *daemon) reconcile(ctx context.Context, cfg *config.Config, strict bool)
 			ExtraCAs: cfg.Certs,
 		})
 		if err != nil {
-			err = fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.Remote, err)
+			err = fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.PrintableURL(), err)
 			if strict {
 				return err
 			}
 			fmt.Fprintf(os.Stderr, "%v\n", err)
 			continue
 		}
-		d.tunnels[r.Local] = runningTunnel{key: desired[r.Local], remote: r.Remote, tunnel: t}
-		fmt.Fprintf(d.out, "Listening on %s -> %s\n", r.Local, r.Remote)
+		d.tunnels[r.Local] = runningTunnel{key: desired[r.Local], remote: r.PrintableURL(), tunnel: t}
+		fmt.Fprintf(d.out, "Listening on %s -> %s\n", r.Local, r.PrintableURL())
 	}
 	return nil
 }

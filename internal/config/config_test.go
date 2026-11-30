@@ -351,3 +351,28 @@ func sha384(seed string) []byte {
 	sum := sha512.Sum384([]byte(seed))
 	return sum[:]
 }
+
+func TestPrintableURL(t *testing.T) {
+	for _, tc := range []struct{ remote, want string }{
+		{"https://lb.example/v1", "https://lb.example/v1"},
+		{"https://user:userinfo-secret@lb.example:8443/v1?key=query-secret#fragment-secret", "https://lb.example:8443/v1"},
+		{"https://user:userinfo-secret@lb.example:port", MalformedURL},
+	} {
+		if got := (Remote{Remote: tc.remote}).PrintableURL(); got != tc.want {
+			t.Errorf("PrintableURL(%q) = %q, want %q", tc.remote, got, tc.want)
+		}
+	}
+}
+
+func TestParseRemoteURLErrorRepeatsNoPartOfTheURL(t *testing.T) {
+	// Go's own error for this URL quotes ":hunter", the start of the password.
+	_, err := ParseRemoteURL("https://user:hunter/two@lb.example/v1?key=query-secret")
+	if err == nil {
+		t.Fatal("ParseRemoteURL accepted a URL whose host has a non-numeric port")
+	}
+	for _, urlPart := range []string{"hunter", "two", "query-secret", "lb.example"} {
+		if strings.Contains(err.Error(), urlPart) {
+			t.Errorf("error %q repeats %q from the URL", err, urlPart)
+		}
+	}
+}

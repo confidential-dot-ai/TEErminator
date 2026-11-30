@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/url"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -58,7 +57,7 @@ func listedRemotes(remotes []config.Remote) ([]listedRemote, error) {
 		}
 		listed[i] = listedRemote{
 			Local:      r.Local,
-			Remote:     reducedURL(r.Remote),
+			Remote:     r.PrintableURL(),
 			Mode:       string(r.Mode),
 			TokenSet:   r.Token != "",
 			LastStatus: r.Status,
@@ -93,13 +92,4 @@ func trustedCAs(certs []config.Cert) []trustedCA {
 		cas[i] = trustedCA{Fingerprint: c.Fingerprint}
 	}
 	return cas
-}
-
-// reducedURL is raw with only its scheme, host and path, or "" when raw does not parse.
-func reducedURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 }

@@ -50,7 +50,7 @@ any remote is Failed.`,
 				if r.Mode == config.AttestNone {
 					mode = "None"
 				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Local, r.Remote, r.Auth, mode, results[i].Status)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Local, r.PrintableURL(), r.Auth, mode, results[i].Status)
 				cfg.Remotes[i].Status = results[i].Status
 			}
 			if err := w.Flush(); err != nil {
