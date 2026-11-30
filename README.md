@@ -454,3 +454,9 @@ fails to apply (e.g. a port already taken) is logged and the daemon keeps servin
 rest. The config file refuses unknown keys, so a misspelled pin such as `routeDigests`
 fails the load instead of loading as unset; a reload that fails keeps the running
 tunnels unchanged.
+
+## Agent skill
+
+[`.claude/skills/teerminator/SKILL.md`](.claude/skills/teerminator/SKILL.md) teaches an
+agent to use TEErminator. A pull request that changes a command, a flag, a config key,
+a pin, a verdict or an error message a user acts on updates that file too.

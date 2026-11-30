@@ -1,0 +1,164 @@
+---
+name: teerminator
+description: Use when calling a confidential (TEE-hosted) API through TEErminator, or when adding, checking or diagnosing a TEErminator remote - choosing attestation pins for a C8s front door, reading `status` verdicts (Verified, Partial, Untrusted, Failed), fetching and pinning a cluster's allowlist, pinning a mesh CA, or working out why an attest-lb check failed.
+---
+
+# Using TEErminator
+
+TEErminator is a localhost proxy. You send plain HTTP to a local address. It opens
+TLS to the remote, verifies the remote's TEE attestation, and only then forwards
+your request.
+
+`README.md` is the reference for every flag and check. Where this file disagrees
+with it, follow the README and say in your hand-off that this file is stale.
+
+## Terms
+
+- **Remote**: a local address mapped to a remote URL. It can hold a bearer token,
+  which TEErminator adds to forwarded requests. Your process does not need the token.
+- **Front door**: the TLS endpoint of a C8s (confidential Kubernetes) cluster.
+- **attest-lb**: the attestation mode that verifies a front door. `--mode attest-lb`
+  turns it on. `ta-cert` is a reserved mode that is not implemented.
+- **Pin**: a value you require the attestation to match, given as a flag to
+  `remote add`.
+- **Mesh CA**: the certificate authority inside the cluster's Trust Authority. It
+  signs the certificate the front door attests with.
+- **Operator**: whoever runs the cluster and holds its operator key.
+
+## Rules
+
+- **Always pass `--mode attest-lb`.** A remote without a mode is forwarded with no
+  attestation. `--workload` and `--allowlist` are accepted without the mode and are
+  not enforced.
+- **A remote proves only what its pins require.** A host can launch a genuine TEE of
+  its own, so do not treat "a TEE answered" as safe.
+- **Do not weaken a pin to make a check pass.** A failing check is a finding: report
+  it with its detail line. Remove a pin, drop `--mode`, add a CA or overwrite a
+  pinned allowlist only when the user asks for exactly that.
+- **Take pin values from the user, the operator or a C8s release.** Do not copy a
+  value out of a failing check's output.
+- **Do not print tokens or the config file.**
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `teerminator remote add <local-addr> <remote-url> [pin flags]` | Adds a remote and its pins |
+| `teerminator remote auth <local-addr\|index> <token-file\|->` | Stores a bearer token; `-` reads stdin |
+| `teerminator remote ls` | Lists remotes with their last checked status |
+| `teerminator remote rm <local-addr\|index>` | Removes a remote |
+| `teerminator status` | Verifies every remote now; exits non-zero when any is `Failed` |
+| `teerminator start` | Runs the proxy in the foreground until interrupted |
+| `teerminator certs add <ca.pem>` | Stores a CA certificate |
+| `teerminator certs` | Lists stored CA certificates |
+| `teerminator certs rm <fingerprint\|common name>` | Removes one |
+| `teerminator allowlist fetch <local-addr> -o <file> [--pin]` | Saves the allowlist named by the cluster's attestation |
+
+The config file is `teerminator/config.json` under `$XDG_CONFIG_HOME`, or `~/.config`
+when that is unset.
+
+`remote add` sets pins only on a new remote. To change the pins of an existing one,
+run `remote rm`, then `remote add` with the full set of pins, then `remote auth`.
+Run `status` after any change. A running `start` picks up a changed config within
+seconds; a config file that fails to load leaves it on the old pins.
+
+## Use a remote
+
+```sh
+teerminator remote add 127.0.0.1:8080 https://api.example.com/ --mode attest-lb --measurements <hex>
+teerminator remote auth 127.0.0.1:8080 - < token-file
+teerminator status
+teerminator start
+```
+
+Send requests to `http://127.0.0.1:8080/` while `start` runs. When attestation of an
+`attest-lb` remote fails, the proxy refuses the request. It does not fall back to an
+unverified connection.
+
+Each attestation binds the exact serving certificate, and forwarded connections must
+present that certificate. A verdict is reused for up to one minute, and never past
+the certificate's expiry. A failed attestation is also kept for that minute.
+
+## Read a verdict
+
+| Status | Means | Do |
+|---|---|---|
+| `Verified` | Every configured check passed | Proceed |
+| `Partial` | The checks passed but a property is unproven. The detail names it. The proxy still forwards | Proceed, and tell the user what is unproven |
+| `Untrusted` | The remote has no attestation mode. Nothing attests the workload | Do not send confidential data |
+| `Failed` | An `attest-lb` check failed, a `ta-cert` remote is configured, or a remote without a mode is unreachable | Report the detail |
+
+The detail line below the table carries the rest:
+
+- `deployment-class`: the mesh CA was derived from the evidence. This is an expected
+  front door under your pins, on any cluster that satisfies them.
+- `specific-cluster`: the mesh CA equals one stored with `certs add`.
+- `ca-vouched`: the mesh CA, and not the hardware, vouches for the value (workload
+  name, allowlist digest, sandbox ID, component set).
+
+Report any warning in the detail to the user.
+
+## Choose pins
+
+Start from the platform, then add what the user needs to be sure of.
+
+| To require | Pass | Vouched by |
+|---|---|---|
+| The node image, AMD SEV-SNP | `--measurements <96-hex,...>` | Hardware |
+| The node image, Intel TDX | `--image-manifest <file>` (MRTD alone is not an image identity) | Hardware |
+| A minimum SNP firmware level | `--min-tcb <bootloader,tee,snp,microcode>` | Hardware |
+| An Intel TCB status | `--tdx-tcb-status UpToDate[,...]` (contacts Intel on every attestation) | Intel |
+| The workload that answers | `--workload <name>` | Mesh CA |
+| The exact allowlist | `--allowlist <file>` | Mesh CA |
+| A C8s component set | `--component-set <version>[@sha256:<hex>]` | Mesh CA |
+| These exact routes | `--route-digest <hex,...>` | Hardware, against your pin |
+| Routes the operator signed | `--route-operator-key <pem>` | Hardware, plus the operator's signature |
+| The policies a TDX node enforced since boot | `--operator-pkey <pem>` with `--pin-policy <sha256:hex\|file>`, or with `--trust-operator --trust-operator-key <pem>` | Hardware, plus your pin or the operator's signature |
+
+`--operator-pkey` fixes where the node's policy record starts. `--trust-operator-key`
+names the keys whose signature on a policy is accepted. With either policy pin the
+verdict stays `Partial` unless the detail also reads `specific-cluster`, because the
+policy the front door's certificate was issued under is `ca-vouched`. The README's
+"Policy history" section has the details.
+
+Rules that fail closed:
+
+- Attest-lb needs one measurement pin: `--measurements` or `--image-manifest`, not
+  both.
+- A TDX pin against SNP evidence, or `--min-tcb` against TDX evidence, is an error.
+- `--operator-pkey`, `--expected-rtmr3` and `--rtmr 3=` each need `--image-manifest`.
+
+Two pins that do not behave like the others:
+
+- **`certs add <mesh-ca.pem>` does not require a match.** A cluster with another
+  mesh CA still passes as `deployment-class`. To rely on one particular cluster,
+  check that the detail reads `specific-cluster`. A stored CA applies to every
+  remote, and is also a trusted TLS root for remotes without a mode and for ACME
+  front doors.
+- **`allowlist fetch --pin` trusts what it fetches.** It saves the allowlist that the
+  cluster's own attestation names and replaces any existing pin without comparing
+  the two. Under `deployment-class`, that is the allowlist of whichever cluster
+  satisfied your pins. The document is `ca-vouched`.
+
+A front door reached by IP address serves a certificate for an internal name.
+`--server-name` defaults to `c8s-tls-lb.c8s-system.svc` for an IP URL. A front door
+with a public (ACME) certificate must be named by its public hostname, in the URL
+or with `--server-name`. Take that hostname from the user or the operator.
+
+## Diagnose a failure
+
+| The detail says | Cause | Do |
+|---|---|---|
+| `unsupported front_door_mode "cds"` | The cluster is older than C8s v0.109 | Report it. Upgrading the cluster or using another TEErminator release is the user's call |
+| `unsupported front_door_mode "webpki"` | The front door's TLS key is visible to the host | Report it. The cluster must serve `ta` or `acme` mode |
+| `bundle carries no route_digest` | The router predates route-bound evidence | Report it |
+| `launch measurement ... is not in the allowlist`, `MRTD mismatch` | The node runs another image than the pinned one | Report it, and ask which image is expected |
+| `policy_history_absent` | The node does not measure its policies | Report it. Drop the pin only if the user asks |
+| `policy_history_not_pinned`, `policy_history_unsigned` | The node enforced a policy outside your pins, or one the operator did not sign | Report the digest |
+| `allowlist_digest_mismatch` | A served policy does not hash to its digest | Report it |
+| `routes_stale` | The ingress's route manifest is stale. Attesting again does not help | Retry later. Report it if it lasts |
+| A hostname or certificate chain error on an ACME front door | `--server-name` is not the hostname on the certificate, or the chain is not trusted | Use the hostname the user or operator names, never the one the server presented. An error with the right name is a finding |
+
+A 503 `router_digest_changed`, `route_digest_changed` or `binding_expired` from the
+router is routine. That request gets the 503, TEErminator drops the verdict, and the
+next request attests again. Retry once.
