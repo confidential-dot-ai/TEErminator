@@ -24,26 +24,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// defaultC8sServerName is the internal DNS SAN a stock c8s TLS LoadBalancer
-// serves. Remotes added by raw IP without --server-name default to it, since
-// an IP-reached c8s LB is the common case and its cert carries no IP SAN.
-const defaultC8sServerName = "c8s-tls-lb.c8s-system.svc"
-
-// defaultServerName returns the ServerName to store for a remote: the explicit
-// override when given, otherwise defaultC8sServerName when remoteURL's host is
-// a raw IP (whose cert can't be expected to match the dial address). The bool
-// reports whether the default was applied.
-func defaultServerName(remoteURL, explicit string) (string, bool) {
-	if explicit != "" {
-		return explicit, false
-	}
-	u, err := url.Parse(remoteURL)
-	if err != nil || net.ParseIP(u.Hostname()) == nil {
-		return "", false
-	}
-	return defaultC8sServerName, true
-}
-
 // newRemoteCmd builds the `remote` command group and its subcommands. name is
 // the invocation prefix used in help-text examples.
 func newRemoteCmd(name string) *cobra.Command {
@@ -305,12 +285,6 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				return fmt.Errorf("loading config: %w", err)
 			}
 
-			serverName, defaulted := defaultServerName(remoteURL, serverName)
-			if defaulted {
-				fmt.Printf("Note: %s is reached by IP and no --server-name was given; defaulting the TLS server name to %q (the standard c8s LB SAN). Pass --server-name (e.g. the IP itself, for a cert with an IP SAN) to override.\n",
-					printableURL, defaultC8sServerName)
-			}
-
 			r := config.Remote{
 				Local:              localAddr,
 				Remote:             remoteURL,
@@ -362,7 +336,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&mode, "mode", "", "attestation mode: attest-lb (per-handshake attestation binding the exact serving leaf, over ordinary TLS), ta-cert (Trust Authority certificate pinning, not yet implemented), or empty to disable")
 	f.StringSliceVar(&measurements, "measurements", nil, "accepted launch-digest allowlist (SHA-384, 96 hex chars each), comma-separated; required for attest-lb unless --image-manifest is given (an empty measurement policy is a configuration error, and the two flags are mutually exclusive)")
 	f.StringVar(&discoveryURL, "discovery-url", "", "discovery base URL, reserved for ta-cert (attest-lb always uses the remote's origin)")
-	f.StringVar(&serverName, "server-name", "", fmt.Sprintf("TLS server name (SNI) to validate the upstream certificate against, when the <remote-url> host has no matching SAN — e.g. an LB reached by IP whose cert only has an internal DNS SAN. Defaults to %q when <remote-url> is an IP. Pair with '%s certs add <ca.pem>' to trust the issuing CA", defaultC8sServerName, name))
+	f.StringVar(&serverName, "server-name", "", fmt.Sprintf("TLS server name (SNI) to validate the upstream certificate against, when the <remote-url> host has no matching SAN — e.g. a front door reached by IP whose cert only has a DNS SAN. Pair with '%s certs add <ca.pem>' to trust the issuing CA", name))
 	f.StringVar(&workload, "workload", "", "workload name the committed mesh leaf's matched-workload stamp must carry (attest-lb)")
 	f.StringVar(&allowlistPath, "allowlist", "", "path to a pinned canonical-allowlist JSON file; hashed exactly as read against the stamp's digest, and the stamped name must resolve in it (attest-lb)")
 	f.StringVar(&imageManifest, "image-manifest", "", "build-artifact manifest of the expected TDX guest image (mrtd, rtmr1, rtmr2, each 96 lowercase hex chars, nested under tdx as the confos build writes them or at the top level; published with the image build); all three registers are pinned exactly against this one manifest, so the guest kernel and rootfs are verified rather than only the firmware. Replaces --measurements rather than adding to it. TDX evidence only — with SNP evidence this is a policy error")

@@ -44,16 +44,16 @@ For non-attested remotes served by a private CA (e.g. when testing with mkcert c
 
 Stored certificates are keyed by their SHA-256 fingerprint, not their subject: any number of CAs sharing a common name can be trusted at once (every c8s cluster's mesh CA is `CN=c8s Mesh CA`), so several clusters verify as specific-cluster concurrently. Only adding the exact same certificate twice is rejected.
 
-When the upstream's certificate does not match the host you dial — for example a LoadBalancer reached by **raw IP** whose cert only carries an internal DNS SAN like `c8s-tls-lb.c8s-system.svc` — pass `--server-name` on `remote add` to validate the certificate against that name (like `curl --resolve <name>:<port>:<ip>`); the connection still dials the URL host:
+When the upstream's certificate does not match the host you dial — for example a front door reached by **raw IP** whose cert only carries a DNS SAN — pass `--server-name` on `remote add` to validate the certificate against that name (like `curl --resolve <name>:<port>:<ip>`); the connection still dials the URL host:
 
 ```
 $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
-    --mode attest-lb --server-name c8s-tls-lb.c8s-system.svc --measurements <hex,...>
+    --mode attest-lb --server-name <name-on-the-certificate> --measurements <hex,...>
 ```
 
-When the remote URL host is a raw IP and `--server-name` is omitted, it defaults to `c8s-tls-lb.c8s-system.svc` (the standard c8s LB SAN) and `remote add` prints a note saying so. Pass `--server-name` explicitly — e.g. the IP itself, for a certificate that does carry an IP SAN — to override the default.
+`--server-name` has no default. Without it, a remote reached by raw IP is validated against that IP, which passes only when the certificate carries an IP SAN. Ask the operator for the name on the front door's certificate.
 
-**In `acme` mode, set `--server-name` to the public hostname on the certificate** (e.g. `api.example.com`). A public ACME certificate carries the public domain in its SAN, never the raw-IP default or the internal c8s LB name, so leaving the default in place will always fail the name check.
+**In `acme` mode, a remote reached by raw IP needs `--server-name` set to the public hostname on the certificate** (e.g. `api.example.com`): a public ACME certificate names that domain, not the IP.
 
 #### ACME staging
 
@@ -328,7 +328,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
 ```
 # attest-lb against a mesh-chained (public_tls.mode=ta) front door, deployment-class:
 $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
-    --mode attest-lb --server-name c8s-tls-lb.c8s-system.svc \
+    --mode attest-lb --server-name <name-on-the-certificate> \
     --measurements <hex,...> --workload api --allowlist ./allowlist.json
 
 # TDX: pin the complete image tuple (MRTD+RTMR[1]+RTMR[2]) from the build's manifest.

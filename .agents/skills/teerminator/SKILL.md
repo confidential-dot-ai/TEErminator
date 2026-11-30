@@ -155,10 +155,10 @@ Two pins that do not behave like the others:
   the two. Under `deployment-class`, that is the allowlist of whichever cluster
   satisfied your pins. The document is `ca-vouched`.
 
-A front door reached by IP address serves a certificate for an internal name.
-`--server-name` defaults to `c8s-tls-lb.c8s-system.svc` for an IP URL. A front door
-with a public (ACME) certificate must be named by its public hostname, in the URL
-or with `--server-name`. Take that hostname from the user or the operator.
+A front door reached by IP address serves a certificate for a DNS name. Pass that
+name with `--server-name`: it has no default. A front door with a public (ACME)
+certificate must be named by its public hostname, in the URL or with
+`--server-name`. Take the name from the user or the operator.
 
 ## Diagnose a failure
 

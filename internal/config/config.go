@@ -84,8 +84,8 @@ type Remote struct {
 	// ServerName overrides the TLS SNI / certificate name the upstream is
 	// validated against, for when the --remote host has no matching SAN — e.g.
 	// a LoadBalancer reached by raw IP whose cert only carries an internal DNS
-	// SAN (`c8s-tls-lb.c8s-system.svc`). The connection still dials the URL host;
-	// only the certificate identity is checked against this name (like
+	// SAN. The connection still dials the URL host; only the certificate
+	// identity is checked against this name (like
 	// `curl --resolve <name>:<port>:<ip>`). Pair with a `certs add <ca.pem>`
 	// trust anchor so the chain also verifies.
 	ServerName   string   `json:"server_name,omitempty"`
