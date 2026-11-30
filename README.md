@@ -51,7 +51,7 @@ $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
     --mode attest-lb --server-name <name-on-the-certificate> --measurements <hex,...>
 ```
 
-`--server-name` has no default. Without it, a remote reached by raw IP is validated against that IP, which passes only when the certificate carries an IP SAN. Ask the operator for the name on the front door's certificate.
+`--server-name` has no default. Without it, the certificate's name is checked against the URL host wherever a name is checked: on a remote without a mode, and on an `acme` front door. A remote reached by raw IP then passes only when the certificate carries an IP SAN, so ask the operator for the name on the front door's certificate. A `ta` front door is trusted by its chain to the attested mesh CA, and its name is not checked.
 
 **In `acme` mode, a remote reached by raw IP needs `--server-name` set to the public hostname on the certificate** (e.g. `api.example.com`): a public ACME certificate names that domain, not the IP.
 
@@ -79,8 +79,8 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   LP(SHA-256(mesh_leaf_DER)) || LP(SHA-256(mesh_CA_DER)) || LP(route_digest))`, recomputed from the **exact
   serving certificate observed on that very connection** and the bundle's `route_digest`
   (`LP(x)` is the 4-byte big-endian length of `x` followed by `x`); the mesh-leaf key's proof of
-  possession over the same transcript; that the mesh leaf chains to the committed mesh
-  CA; and that the serving leaf follows the attested mode's trust rule. In `ta` (Trust Authority) mode it
+  possession over the same transcript; that the committed mesh CA is self-signed and the
+  mesh leaf chains to it; and that the serving leaf follows the attested mode's trust rule. In `ta` (Trust Authority) mode it
   chains to the mesh CA. In `acme` mode it passes WebPKI chain and hostname validation.
   The verdict is then **pinned to the exact
   serving-leaf DER** (not just its key): a substituted certificate — even one reusing the
@@ -488,12 +488,13 @@ does not record the statuses it finds, and it runs one call at a time.
 The server reads the config file on every call. It does not change the config, and
 it does not create one. The tools do not return tokens, certificate PEMs or the names
 in stored CA certificates. `pins` holds a remote's pin settings as the config file
-spells them, which includes `server_name` and the paths of pinned files. Remote URLs
+spells them, which includes `server_name`, the paths of pinned files and the operator
+public keys in full. Remote URLs
 keep only their scheme, host and path. The tools take no URL, file path or pin, so
 they cannot add, change or remove a remote, pin, certificate or token.
 
-Act on `status` and `warning`. `warning` is TEErminator's own caveat on a passing
-status, such as a TDX measurement pin that leaves the guest kernel unmeasured. It is
+Act on `status` and `warning`. `warning` is TEErminator's own caveat on a `Verified`
+or `Partial` status, such as a TDX measurement pin that leaves the guest kernel unmeasured. It is
 empty when there is none.
 
 `untrusted_detail` is the check's detail line, cut to 1,000 characters and quoted as

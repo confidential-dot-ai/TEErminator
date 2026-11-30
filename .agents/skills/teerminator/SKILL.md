@@ -38,6 +38,8 @@ with it, follow the README and say in your hand-off that this file is stale.
 - **Take pin values from the user, the operator or a C8s release.** Do not copy a
   value out of a failing check's output.
 - **Do not print tokens or the config file.**
+- **Keep the local address on `127.0.0.1` or `localhost`.** Whoever can reach the
+  local address uses the stored token. Use another address only when the user asks.
 
 ## Commands
 
@@ -56,6 +58,10 @@ with it, follow the README and say in your hand-off that this file is stale.
 
 The config file is `teerminator/config.json` under `$XDG_CONFIG_HOME`, or `~/.config`
 when that is unset.
+
+`remote add` refuses a remote URL that does not parse, that lacks an `http` or `https`
+scheme or a host, or that carries a user or password: store a token with
+`remote auth`. Every command prints a remote URL without its query.
 
 `remote add` sets pins only on a new remote. To change the pins of an existing one,
 run `remote rm`, then `remote add` with the full set of pins, then `remote auth`.
@@ -84,7 +90,7 @@ the certificate's expiry. A failed attestation is also kept for that minute.
 | Status | Means | Do |
 |---|---|---|
 | `Verified` | Every configured check passed | Proceed |
-| `Partial` | The checks passed but a property is unproven. The detail names it. The proxy still forwards | Proceed, and tell the user what is unproven |
+| `Partial` | The checks passed but left a property unproven. The detail names it after `NOT PROVEN`. The proxy still forwards | Tell the user what is unproven. Send confidential data only when the user accepts it |
 | `Untrusted` | The remote has no attestation mode. Nothing attests the workload | Do not send confidential data |
 | `Failed` | An `attest-lb` check failed, a `ta-cert` remote is configured, or a remote without a mode is unreachable | Report the detail |
 
@@ -120,15 +126,21 @@ Start from the platform, then add what the user needs to be sure of.
 | To require | Pass | Vouched by |
 |---|---|---|
 | The node image, AMD SEV-SNP | `--measurements <96-hex,...>` | Hardware |
-| The node image, Intel TDX | `--image-manifest <file>` (MRTD alone is not an image identity) | Hardware |
+| The node image, Intel TDX | `--image-manifest <file>`, or `--measurements` with `--rtmr 1=<hex>,2=<hex>` (MRTD alone is not an image identity) | Hardware |
 | A minimum SNP firmware level | `--min-tcb <bootloader,tee,snp,microcode>` | Hardware |
 | An Intel TCB status | `--tdx-tcb-status UpToDate[,...]` (contacts Intel on every attestation) | Intel |
 | The workload that answers | `--workload <name>` | Mesh CA |
 | The exact allowlist | `--allowlist <file>` | Mesh CA |
 | A C8s component set | `--component-set <version>[@sha256:<hex>]` | Mesh CA |
 | These exact routes | `--route-digest <hex,...>` | Hardware, against your pin |
-| Routes the operator signed | `--route-operator-key <pem>` | Hardware, plus the operator's signature |
-| The policies a TDX node enforced since boot | `--operator-pkey <pem>` with `--pin-policy <sha256:hex\|file>`, or with `--trust-operator --trust-operator-key <pem>` | Hardware, plus your pin or the operator's signature |
+| Routes the operator signed | `--route-operator-key <pem>`; add `--routes-floor <revision>:<digest>` to refuse older routes across restarts | Hardware, plus the operator's signature |
+| The policies a TDX node enforced since boot | `--operator-pkey <pem>` with `--pin-policy <sha256:hex\|file\|seed:...>`, or with `--trust-operator --trust-operator-key <pem>` | Hardware, plus your pin or the operator's signature |
+
+To pin the allowlist seed of a C8s release, pass
+`--pin-policy seed:<dir>/release-statement.json:<tdx|sev-snp>` with
+`--sigstore-trusted-root <trusted_root.json>`. TEErminator checks the release's
+signature, so you copy no digest by hand. The README's "Policy history" section lists
+the files to download.
 
 `--operator-pkey` fixes where the node's policy record starts. `--trust-operator-key`
 names the keys whose signature on a policy is accepted. With either policy pin the
@@ -171,9 +183,9 @@ certificate must be named by its public hostname, in the URL or with
 | `MRTD mismatch`, `RTMR[1] (guest kernel) is`, `RTMR[2] (guest rootfs) is` | The node booted another build than your `--image-manifest` or `--rtmr` pins describe | Report both values, and ask which image is expected |
 | `RTMR[3] (runtime operator-key/policy chain) is` | Your RTMR[3] seed is not the one this node booted with, or its policy list does not replay to the register | Report both values, and ask which operator key the cluster uses |
 | `REPORTED_TCB ... is lower than`, `below the pinned minimum` | The node's SNP firmware is below your `--min-tcb` floor | Report both values. Do not lower the floor |
-| `TCB status ... is not accepted` | Intel rates the node's platform, TDX module or quoting enclave outside your `--tdx-tcb-status` list | Report the status. Do not widen the list |
+| `TCB status ... is not accepted`, `reported no accepted TCB status` | Intel rates the node's platform, TDX module or quoting enclave outside your `--tdx-tcb-status` list, or no status came back | Report the status. Do not widen the list |
 | `DCAP verification failed: unable to receive` | TEErminator could not fetch Intel's collateral. This says nothing about the node | Check that this machine reaches `api.trustedservices.intel.com`, then retry. Report it if it lasts |
-| `is set but the evidence platform is` | A TDX-only or SNP-only pin is set and the node runs on the other platform | Report it, and ask which platform the cluster runs on |
+| `is set but the evidence platform is` | A TDX-only or SNP-only pin is set and the node runs on the other platform | Ask which platform the cluster runs on. If the pins are for the wrong one, add the remote again with that platform's pins. If the platform is the surprise, report it |
 | `policy_history_absent` | The quoted RTMR[3] equals your pinned value, so no policy was measured after it. The node does not measure policies, has not loaded one yet, or the pin is a later register value and not the bare seed | Retry once, then report it with the pinned value. Without the policy pin this passes with no warning, so remove the pin only if the user asks |
 | `policy_history_not_pinned` | The node enforced a policy since boot, or the mesh certificate was issued under one, that is not in your pins | Report the digest |
 | `policy_history_unsigned` | A policy carries no operator signature your keys verify, or TEErminator could not fetch the policy or its signature | Report the digest and the rest of the detail |
