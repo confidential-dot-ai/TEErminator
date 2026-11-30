@@ -45,7 +45,7 @@ var ErrNotImplemented = errors.New("attestation flow not implemented")
 // leaf DER observed on this very connection, and the LB's mesh leaf and issuing
 // mesh CA into report_data, and the mesh leaf key proves possession over the
 // same transcript. The mesh CA is thereby DERIVED from the hardware-committed
-// response — no out-of-band CA file is required. In cds mode, the serving leaf
+// response — no out-of-band CA file is required. In ta mode, the serving leaf
 // chains to that mesh CA. In acme mode, the serving leaf must pass WebPKI name
 // and chain validation. In both modes, fresh hardware evidence binds the exact
 // serving certificate observed on the connection.
@@ -63,7 +63,7 @@ const attestLBVersion = "c8s/attest-lb/v1"
 // These are the only front-door modes that keep the serving key in the TEE.
 // A webpki key is host-visible and is valid for attest-pq only.
 const (
-	frontDoorModeCDS    = "cds"
+	frontDoorModeTA     = "ta"
 	frontDoorModeWebPKI = "webpki"
 	frontDoorModeACME   = "acme"
 )
@@ -205,7 +205,7 @@ type attestationBundle struct {
 	Platform      string          `json:"platform"`
 	Nonce         string          `json:"nonce"`
 	Evidence      json.RawMessage `json:"evidence"`
-	CDSCertPEM    string          `json:"cds_cert_pem"`
+	TACertPEM     string          `json:"ta_cert_pem"`
 	FrontDoorMode string          `json:"front_door_mode"`
 	IdentityProof identityProof   `json:"identity_proof"`
 	RouteDigest   string          `json:"route_digest"`
@@ -379,7 +379,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		return nil, fmt.Errorf("attest-lb: nonce mismatch (LB echoed %q)", bundle.Nonce)
 	}
 	if !isTEEFrontDoorMode(bundle.FrontDoorMode) {
-		return nil, fmt.Errorf("attest-lb: unsupported front_door_mode %q (want %q or %q; %q is attest-pq-only)", bundle.FrontDoorMode, frontDoorModeCDS, frontDoorModeACME, frontDoorModeWebPKI)
+		return nil, fmt.Errorf("attest-lb: unsupported front_door_mode %q (want %q or %q; %q is attest-pq-only)", bundle.FrontDoorMode, frontDoorModeTA, frontDoorModeACME, frontDoorModeWebPKI)
 	}
 	// The served digest is read, not trusted: the transcript commits it, so a
 	// forged value fails the evidence check below.
@@ -393,7 +393,10 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 
 	// (c) Served chain: first block is the mesh leaf; the committed CA is
 	// selected among the remaining blocks by the proof's mesh_ca_sha256.
-	meshLeaf, servedCAs, err := parseCDSCertPEM(bundle.CDSCertPEM)
+	if bundle.TACertPEM == "" {
+		return nil, fmt.Errorf("attest-lb: bundle carries no ta_cert_pem; upgrade the front door to C8s v0.109 or later")
+	}
+	meshLeaf, servedCAs, err := parseTACertPEM(bundle.TACertPEM)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: %w", err)
 	}
@@ -445,10 +448,10 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 
 	// (h) The serving-certificate trust rule depends on the front-door mode.
-	// A cds leaf is issued by the mesh CA. An ACME leaf is issued by WebPKI,
+	// A ta leaf is issued by the mesh CA. An ACME leaf is issued by WebPKI,
 	// while the fresh hardware evidence above binds its exact DER to this session.
 	switch bundle.FrontDoorMode {
-	case frontDoorModeCDS:
+	case frontDoorModeTA:
 		if err := verifyDirectChain(servingLeaf, committedCA, now); err != nil {
 			return nil, fmt.Errorf("attest-lb: serving leaf: %w", err)
 		}
@@ -799,7 +802,7 @@ func checkTCBFloor(tcb teetypes.TcbInfo, floor *teetypes.SnpTcb) error {
 // isTEEFrontDoorMode reports whether mode keeps the public serving key inside
 // the TEE. Only these modes can support the attest-lb transport binding.
 func isTEEFrontDoorMode(mode string) bool {
-	return mode == frontDoorModeCDS || mode == frontDoorModeACME
+	return mode == frontDoorModeTA || mode == frontDoorModeACME
 }
 
 // attestLBReportData is the normative attest-lb transcript hash:
@@ -835,9 +838,9 @@ func attestLBReportData(frontDoorMode string, nonce, servingLeafDER, meshLeafDER
 	return out
 }
 
-// parseCDSCertPEM splits cds_cert_pem into the mesh leaf (first block) and the
+// parseTACertPEM splits ta_cert_pem into the mesh leaf (first block) and the
 // remaining served CA candidates.
-func parseCDSCertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certificate, err error) {
+func parseTACertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certificate, err error) {
 	rest := []byte(pemChain)
 	for {
 		var block *pem.Block
@@ -846,11 +849,11 @@ func parseCDSCertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certi
 			break
 		}
 		if block.Type != "CERTIFICATE" {
-			return nil, nil, fmt.Errorf("cds_cert_pem: unexpected %q PEM block", block.Type)
+			return nil, nil, fmt.Errorf("ta_cert_pem: unexpected %q PEM block", block.Type)
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, nil, fmt.Errorf("cds_cert_pem: parse certificate: %w", err)
+			return nil, nil, fmt.Errorf("ta_cert_pem: parse certificate: %w", err)
 		}
 		if leaf == nil {
 			leaf = cert
@@ -859,10 +862,10 @@ func parseCDSCertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certi
 		}
 	}
 	if leaf == nil {
-		return nil, nil, fmt.Errorf("cds_cert_pem contains no certificate")
+		return nil, nil, fmt.Errorf("ta_cert_pem contains no certificate")
 	}
 	if len(cas) == 0 {
-		return nil, nil, fmt.Errorf("cds_cert_pem contains no issuing CA after the mesh leaf")
+		return nil, nil, fmt.Errorf("ta_cert_pem contains no issuing CA after the mesh leaf")
 	}
 	return leaf, cas, nil
 }

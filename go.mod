@@ -3,7 +3,7 @@ module github.com/confidential-dot-ai/TEErminator
 go 1.27.3
 
 require (
-	github.com/confidential-dot-ai/attestation-go v0.8.0
+	github.com/confidential-dot-ai/attestation-go v0.8.4
 	github.com/google/go-tdx-guest v0.3.2-0.20261003001058-b0a2dd8100a0
 	github.com/quic-go/quic-go v0.63.0
 	github.com/sigstore/sigstore-go v1.4.0

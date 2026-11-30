@@ -80,7 +80,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   serving certificate observed on that very connection** and the bundle's `route_digest`
   (`LP(x)` is the 4-byte big-endian length of `x` followed by `x`); the mesh-leaf key's proof of
   possession over the same transcript; that the mesh leaf chains to the committed mesh
-  CA; and that the serving leaf follows the attested mode's trust rule. In `cds` mode it
+  CA; and that the serving leaf follows the attested mode's trust rule. In `ta` (Trust Authority) mode it
   chains to the mesh CA. In `acme` mode it passes WebPKI chain and hostname validation.
   The verdict is then **pinned to the exact
   serving-leaf DER** (not just its key): a substituted certificate — even one reusing the
@@ -103,7 +103,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   - **Derived CA = deployment-class.** No mesh CA file is needed: the issuing mesh CA is
     committed inside the hardware evidence and derived from the response, yielding a
     *deployment-class* verdict ("an expected measured c8s front door under the policy I
-    pinned"). In `cds` mode, attestation replaces WebPKI trust. In `acme` mode, WebPKI
+    pinned"). In `ta` mode, attestation replaces WebPKI trust. In `acme` mode, WebPKI
     trust and the hardware binding are both required. `certs add` is not required for a
     certificate issued by a public CA.
   - **Pinned CA = specific-cluster.** Adding the cluster's mesh CA with `certs add`
@@ -310,11 +310,12 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     The field changes the attest-lb layout under the same `c8s/attest-lb/v1` binding
     identifier, so this version and a router that predates route-bound evidence do not
     interoperate in either direction.
-  - **Requires `public_tls.mode=cds` or `public_tls.mode=acme`.** The serving key must
-    stay inside the TEE. A `cds` certificate chains to the mesh CA. An `acme`
+  - **Requires `public_tls.mode=ta` or `public_tls.mode=acme`.** The serving key must
+    stay inside the TEE. A `ta` certificate chains to the mesh CA. An `acme`
     certificate chains to WebPKI and is also bound into fresh hardware evidence. A
     Kubernetes-supplied WebPKI key is host-visible, so attest-lb rejects that mode. It
-    remains usable only through the encrypted `attest-pq` tunnel.
+    remains usable only through the encrypted `attest-pq` tunnel. A front door older
+    than C8s v0.109 is refused: it advertises `cds`, or serves no `ta_cert_pem`.
 
   Evidence verification is delegated entirely to the shared
   [`attestation-go`](https://github.com/confidential-dot-ai/attestation-go) verifier
@@ -324,7 +325,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   closed (requests are blocked before reaching the backend).
 
 ```
-# attest-lb against a mesh-chained (public_tls.mode=cds) front door, deployment-class:
+# attest-lb against a mesh-chained (public_tls.mode=ta) front door, deployment-class:
 $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
     --mode attest-lb --server-name c8s-tls-lb.c8s-system.svc \
     --measurements <hex,...> --workload api --allowlist ./allowlist.json
