@@ -109,7 +109,8 @@ func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
 		fmt.Fprintf(rw, "upstream front door is shedding load (status %d); the attested session was not established, retry\n", capErr.StatusCode)
 		return
 	}
-	slog.Warn("proxy error", "url", req.URL.Redacted(), "error", err)
+	// The outgoing URL carries the remote's query, which can hold credentials.
+	slog.Warn("proxy error", "host", req.URL.Host, "path", req.URL.Path, "error", err)
 	rw.Header().Set(proxyGeneratedHeader, "true")
 	rw.WriteHeader(http.StatusBadGateway)
 	fmt.Fprintf(rw, "TEErminator could not complete the attested request: %v\n", err)
@@ -117,7 +118,7 @@ func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
 
 // StartWithOptions is Start with explicit attestation enforcement options.
 func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Options) (*Tunnel, error) {
-	target, err := url.Parse(remoteURL)
+	target, err := config.ParseRemoteURL(remoteURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing remote URL: %w", err)
 	}
@@ -554,7 +555,7 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 	if body != nil {
 		retry.Body = body
 	}
-	slog.Info("retrying the request under a new attestation", "mode", t.remote.Mode, "remote", t.remote.Remote)
+	slog.Info("retrying the request under a new attestation", "mode", t.remote.Mode, "remote", t.remote.PrintableURL())
 	resp, _, err = t.forwardAttested(retry, host)
 	return resp, err
 }
@@ -650,7 +651,7 @@ func (t *h3Transport) forwardAttested(req *http.Request, host string) (resp *htt
 		t.cache.Invalidate(t.remoteKey)
 		t.dropPinned(leaf)
 		slog.Warn("upstream TLS leaf changed since attestation; dropping response",
-			"mode", t.remote.Mode, "url", req.URL.String())
+			"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "path", req.URL.Path)
 		return nil, false, fmt.Errorf("attestation binding broken for %s: upstream TLS leaf changed (re-attest required)", host)
 	}
 	if expect == nil || resp.StatusCode != http.StatusServiceUnavailable {
@@ -674,7 +675,7 @@ func (t *h3Transport) forwardAttested(req *http.Request, host string) (resp *htt
 		}
 		t.dropPinned(leaf)
 		slog.Info("router refused the attested session; re-attesting",
-			"mode", t.remote.Mode, "remote", t.remote.Remote, "code", code)
+			"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "code", code)
 	case routesStale:
 		// Attesting again cannot help while the route manifest is stale.
 		t.logStale(expect)
@@ -690,7 +691,7 @@ func (t *h3Transport) logStale(expect *verifier.Expect) {
 	}
 	t.staleLogged = expect
 	slog.Warn("router refuses new attested sessions: its route manifest is stale",
-		"mode", t.remote.Mode, "remote", t.remote.Remote, "code", routesStale)
+		"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "code", routesStale)
 }
 
 // attestCall is one attestation shared by the requests that wait for it.
@@ -759,18 +760,18 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 			// returned unwrapped so the proxy's ErrorHandler can pass the
 			// upstream status and Retry-After through to the client.
 			slog.Info("front door shedding load; passing the status through",
-				"mode", t.remote.Mode, "remote", t.remote.Remote,
+				"mode", t.remote.Mode, "remote", t.remote.PrintableURL(),
 				"status", capErr.StatusCode, "retry_after", capErr.RetryAfter)
 			return [32]byte{}, nil, err
 		}
 		slog.Warn("attestation verification failed; refusing to forward",
-			"mode", t.remote.Mode, "remote", t.remote.Remote, "error", err)
+			"mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "error", err)
 		return [32]byte{}, nil, fmt.Errorf("attestation verification failed: %w", err)
 	}
 	if v.Partial && !t.remote.AllowPartial {
 		err := fmt.Errorf("the verdict is Partial and allow_partial is not set; not proven: %s", strings.Join(v.NotProven, "; "))
 		t.cache.RecordFailure(t.remoteKey, started, err)
-		slog.Warn("attestation partial; refusing to forward", "mode", t.remote.Mode, "remote", t.remote.Remote, "not_proven", v.NotProven)
+		slog.Warn("attestation partial; refusing to forward", "mode", t.remote.Mode, "remote", t.remote.PrintableURL(), "not_proven", v.NotProven)
 		return [32]byte{}, nil, err
 	}
 	expect := &verifier.Expect{Route: v.RouteDigest}
@@ -784,7 +785,7 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 			return [32]byte{}, nil, fmt.Errorf("attestation previously failed for %s", t.remoteKey)
 		}
 	}
-	attrs := []any{"mode", t.remote.Mode, "remote", t.remote.Remote,
+	attrs := []any{"mode", t.remote.Mode, "remote", t.remote.PrintableURL(),
 		"measurement", v.Measurement, "trust", v.TrustMode, "route_digest", v.RouteDigest, "route_check", v.RouteCheck, "route_revision", v.RouteRevision,
 		"policy_check", v.PolicyCheck, "partial", v.Partial, "not_proven", v.NotProven}
 	if v.ComponentSet != nil {

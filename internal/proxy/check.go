@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 
@@ -33,7 +32,7 @@ type CheckResult struct {
 //   - ta-cert: Failed — the proxy blocks traffic for it.
 //   - an unknown mode: Failed — the proxy does not start the remote.
 func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) CheckResult {
-	target, err := url.Parse(r.Remote)
+	target, err := config.ParseRemoteURL(r.Remote)
 	if err != nil {
 		return CheckResult{config.StatusFailed, fmt.Sprintf("invalid remote URL: %v", err)}
 	}

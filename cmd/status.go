@@ -106,7 +106,7 @@ func printStatusTable(out io.Writer, remotes []config.Remote, results []proxy.Ch
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "Local\tRemote\tAuth\tMode\tStatus")
 	for i, r := range remotes {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Local, r.Remote, r.Auth, modeName(r), results[i].Status)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Local, r.PrintableURL(), r.Auth, modeName(r), results[i].Status)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -139,7 +139,7 @@ func printStatusJSON(out io.Writer, remotes []config.Remote, results []proxy.Che
 	for i, r := range remotes {
 		checked[i] = checkedRemote{
 			Local:  r.Local,
-			Remote: r.Remote,
+			Remote: r.PrintableURL(),
 			Mode:   modeName(r),
 			Status: results[i].Status,
 			Detail: results[i].Detail,
