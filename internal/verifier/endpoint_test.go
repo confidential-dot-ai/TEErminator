@@ -689,6 +689,23 @@ func TestAttestLBDoesNotReadCertFieldBeforeV0109(t *testing.T) {
 	}
 }
 
+func TestAttestLBRefusesAMeshCAThatIsNotSelfSigned(t *testing.T) {
+	stubEvidence(t)
+	issuedByAnotherCA := mintCert(t, &x509.Certificate{
+		Subject:               pkix.Name{CommonName: "mesh-ca"},
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}, mintCA(t, "another-ca"), elliptic.P384())
+	f := newLBFixture(t, fixtureOpts{ca: issuedByAnotherCA})
+	ts := f.newServer(t, bundleSpec{})
+	ea := newLBAttester(t, ts, measuredRemote(), nil)
+	_, err := ea.Attest(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "the committed mesh CA is not self-signed") {
+		t.Fatalf("want the mesh CA refused as not self-signed, got %v", err)
+	}
+}
+
 func TestAttestLBRejectsFrontDoorModeTranscriptMismatch(t *testing.T) {
 	stubEvidence(t)
 	f := newLBFixture(t, fixtureOpts{})

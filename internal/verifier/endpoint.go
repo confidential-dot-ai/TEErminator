@@ -405,6 +405,9 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: %w", err)
 	}
+	if err := committedCA.CheckSignatureFrom(committedCA); err != nil {
+		return nil, fmt.Errorf("attest-lb: the committed mesh CA is not self-signed: %w", err)
+	}
 
 	// (d) Identity-proof fields must name exactly the parsed certificates.
 	if bundle.IdentityProof.Algorithm != proofAlgorithmECDSASHA384 {
