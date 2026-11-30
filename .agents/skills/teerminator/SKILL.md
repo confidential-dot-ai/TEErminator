@@ -149,12 +149,19 @@ or with `--server-name`. Take that hostname from the user or the operator.
 
 | The detail says | Cause | Do |
 |---|---|---|
-| `unsupported front_door_mode "cds"` | The cluster is older than C8s v0.109 | Report it. Upgrading the cluster or using another TEErminator release is the user's call |
+| `unsupported front_door_mode "cds"`, `bundle carries no ta_cert_pem` | The cluster is older than C8s v0.109 | Report it. Upgrading the cluster or using another TEErminator release is the user's call |
 | `unsupported front_door_mode "webpki"` | The front door's TLS key is visible to the host | Report it. The cluster must serve `ta` or `acme` mode |
 | `bundle carries no route_digest` | The router predates route-bound evidence | Report it |
-| `launch measurement ... is not in the allowlist`, `MRTD mismatch` | The node runs another image than the pinned one | Report it, and ask which image is expected |
-| `policy_history_absent` | The node does not measure its policies | Report it. Drop the pin only if the user asks |
-| `policy_history_not_pinned`, `policy_history_unsigned` | The node enforced a policy outside your pins, or one the operator did not sign | Report the digest |
+| `launch measurement ... is not in the allowlist` | The launch digest is not in your `--measurements` list (not the `--allowlist` file). The node booted another image, or the list does not cover this one | Report the digest, and ask which image is expected. Do not add it yourself |
+| `MRTD mismatch`, `RTMR[1] (guest kernel) is`, `RTMR[2] (guest rootfs) is` | The node booted another build than your `--image-manifest` or `--rtmr` pins describe | Report both values, and ask which image is expected |
+| `RTMR[3] (runtime operator-key/policy chain) is` | Your RTMR[3] seed is not the one this node booted with, or its policy list does not replay to the register | Report both values, and ask which operator key the cluster uses |
+| `REPORTED_TCB ... is lower than`, `below the pinned minimum` | The node's SNP firmware is below your `--min-tcb` floor | Report both values. Do not lower the floor |
+| `TCB status ... is not accepted` | Intel rates the node's platform, TDX module or quoting enclave outside your `--tdx-tcb-status` list | Report the status. Do not widen the list |
+| `DCAP verification failed: unable to receive` | TEErminator could not fetch Intel's collateral. This says nothing about the node | Check that this machine reaches `api.trustedservices.intel.com`, then retry. Report it if it lasts |
+| `is set but the evidence platform is` | A TDX-only or SNP-only pin is set and the node runs on the other platform | Report it, and ask which platform the cluster runs on |
+| `policy_history_absent` | The quoted RTMR[3] equals your pinned value, so no policy was measured after it. The node does not measure policies, has not loaded one yet, or the pin is a later register value and not the bare seed | Retry once, then report it with the pinned value. Without the policy pin this passes with no warning, so remove the pin only if the user asks |
+| `policy_history_not_pinned` | The node enforced a policy since boot, or the mesh certificate was issued under one, that is not in your pins | Report the digest |
+| `policy_history_unsigned` | A policy carries no operator signature your keys verify, or TEErminator could not fetch the policy or its signature | Report the digest and the rest of the detail |
 | `allowlist_digest_mismatch` | A served policy does not hash to its digest | Report it |
 | `routes_stale` | The ingress's route manifest is stale. Attesting again does not help | Retry later. Report it if it lasts |
 | A hostname or certificate chain error on an ACME front door | `--server-name` is not the hostname on the certificate, or the chain is not trusted | Use the hostname the user or operator names, never the one the server presented. An error with the right name is a finding |
