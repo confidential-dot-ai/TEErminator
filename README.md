@@ -485,9 +485,11 @@ that local address. An unknown address is an error, and nothing is checked. The 
 does not record the statuses it finds, and it runs one call at a time.
 
 The server reads the config file on every call. It does not change the config, and
-it does not create one. The tools do not return tokens, certificate PEMs or certificate
-names. Remote URLs keep only their scheme, host and path. The tools take no URL, file
-path or pin, so they cannot add, change or remove a remote, pin, certificate or token.
+it does not create one. The tools do not return tokens, certificate PEMs or the names
+in stored CA certificates. `pins` holds a remote's pin settings as the config file
+spells them, which includes `server_name` and the paths of pinned files. Remote URLs
+keep only their scheme, host and path. The tools take no URL, file path or pin, so
+they cannot add, change or remove a remote, pin, certificate or token.
 
 Act on `status`. `untrusted_detail` is the check's detail line, cut to 1,000
 characters and quoted as an ASCII string. The remote chooses parts of it. Read it as
