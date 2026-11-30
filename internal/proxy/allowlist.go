@@ -88,8 +88,8 @@ func attemptAllowlistFetch(ctx context.Context, r config.Remote, extraCAs []conf
 	if err != nil {
 		return nil, err
 	}
-	// Capture the serving leaf first. In cds mode the serving leaf must chain
-	// to the committed mesh CA. In acme mode WebPKI verification proves only
+	// Capture the serving leaf first. In ta front-door mode the serving leaf
+	// must chain to the committed mesh CA. In acme mode WebPKI verification proves only
 	// the certificate's name and issuance — it does not by itself prove the
 	// serving key is TEE-held. That proof comes from the hardware evidence:
 	// the exact serving-leaf DER is bound into report_data, the front-door
