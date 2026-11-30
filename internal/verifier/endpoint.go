@@ -328,6 +328,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		pinnedCAs = slices.DeleteFunc(slices.Clone(pinnedCAs), func(c *x509.Certificate) bool {
 			return slices.ContainsFunc(anchors, c.Equal)
 		})
+	default:
+		return nil, fmt.Errorf("attest-lb: front_door_mode %q has no serving-leaf trust rule", bundle.FrontDoorMode)
 	}
 
 	// (i) Measurement policy. Without an image manifest the launch-digest
