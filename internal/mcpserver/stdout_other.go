@@ -1,6 +1,6 @@
 //go:build !unix || aix
 
-package cmd
+package mcpserver
 
 import "os"
 
