@@ -18,7 +18,8 @@ with it, follow the README and say in your hand-off that this file is stale.
   which TEErminator adds to forwarded requests. Your process does not need the token.
 - **Front door**: the TLS endpoint of a C8s (confidential Kubernetes) cluster.
 - **attest-lb**: the attestation mode that verifies a front door. `--mode attest-lb`
-  turns it on. `ta-cert` is a reserved mode that is not implemented.
+  turns it on. `ta-cert` is a reserved mode that is not implemented, and
+  `--discovery-url` is reserved for it.
 - **Pin**: a value you require the attestation to match, given as a flag to
   `remote add`.
 - **Mesh CA**: the certificate authority inside the cluster's Trust Authority. It
@@ -49,12 +50,12 @@ with it, follow the README and say in your hand-off that this file is stale.
 | `teerminator remote auth <local-addr\|index> <token-file\|->` | Stores a bearer token; `-` reads stdin |
 | `teerminator remote ls` | Lists remotes with their last checked status |
 | `teerminator remote rm <local-addr\|index>` | Removes a remote |
-| `teerminator status` | Verifies every remote now; exits non-zero when any is `Failed` |
+| `teerminator status [--timeout <duration>]` | Verifies every remote now; exits non-zero when any is `Failed` |
 | `teerminator start` | Runs the proxy in the foreground until interrupted |
 | `teerminator certs add <ca.pem>` | Stores a CA certificate |
 | `teerminator certs` | Lists stored CA certificates |
 | `teerminator certs rm <fingerprint\|common name>` | Removes one |
-| `teerminator allowlist fetch <local-addr> -o <file> [--pin]` | Saves the allowlist named by the cluster's attestation |
+| `teerminator allowlist fetch <local-addr> --output <file> [--pin] [--force] [--timeout <duration>]` | Saves the allowlist named by the cluster's attestation; `--force` overwrites an existing file |
 
 The config file is `teerminator/config.json` under `$XDG_CONFIG_HOME`, or `~/.config`
 when that is unset.
@@ -129,9 +130,11 @@ Start from the platform, then add what the user needs to be sure of.
 | The node image, Intel TDX | `--image-manifest <file>`, or `--measurements` with `--rtmr 1=<hex>,2=<hex>` (MRTD alone is not an image identity); `--operator-pkey` in the last row works only with `--image-manifest` | Hardware |
 | A minimum SNP firmware level | `--min-tcb <bootloader,tee,snp,microcode>` | Hardware |
 | An Intel TCB status | `--tdx-tcb-status UpToDate[,...]` (contacts Intel on every attestation) | Intel |
+| The init-data document the node was launched with | `--init-data <sha256-hex>`, the document's SHA-256 | Hardware |
 | The workload that answers | `--workload <name>` | Mesh CA |
 | The exact allowlist | `--allowlist <file>` | Mesh CA |
 | A C8s component set | `--component-set <version>[@sha256:<hex>]` | Mesh CA |
+| One pod sandbox | `--sandbox-id <id>` | Mesh CA |
 | These exact routes | `--route-digest <hex,...>` | Hardware, against your pin |
 | Routes the operator signed | `--route-operator-key <pem>`; add `--routes-floor <revision>:<digest>` to refuse older routes across restarts | Hardware, plus the operator's signature |
 | The policies a TDX node enforced since boot | `--operator-pkey <pem>` with `--pin-policy <sha256:hex\|file\|seed:...>`, or with `--trust-operator --trust-operator-key <pem>` | Hardware, plus your pin or the operator's signature |
