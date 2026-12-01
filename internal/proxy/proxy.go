@@ -153,7 +153,7 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	watchCtx, watchCancel := context.WithCancel(ctx)
 
 	server := &http.Server{
-		Handler: forThisMachineOnly(rp),
+		Handler: forThisMachineOnly(notForPagesOfAnotherOrigin(rp)),
 	}
 
 	ln, err := net.Listen("tcp", localAddr)
