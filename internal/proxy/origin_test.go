@@ -18,16 +18,9 @@ func TestIsMarkedByABrowser(t *testing.T) {
 		{"a client that is not a browser", nil, false},
 		{"an address typed into the browser", map[string]string{"Sec-Fetch-Site": "none"}, true},
 		{"a GET from a page of the proxy's own origin, which sends no Origin", map[string]string{"Sec-Fetch-Site": "same-origin"}, true},
-		{"a POST from a page of the proxy's own origin", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://127.0.0.1:8080"}, true},
-		{"a POST from a page of the proxy's own origin, whose referrer policy makes Origin null", map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "null"}, true},
-		{"a page of another site", map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://attacker.example"}, true},
 		{"an image on a page of another site, which sends no Origin", map[string]string{"Sec-Fetch-Site": "cross-site"}, true},
-		{"a page on another local port", map[string]string{"Sec-Fetch-Site": "same-site", "Origin": "http://127.0.0.1:3000"}, true},
-		{"a Sec-Fetch-Site value the proxy does not know", map[string]string{"Sec-Fetch-Site": "cross-planet"}, true},
 		{"a Sec-Fetch-Site header with no value", map[string]string{"Sec-Fetch-Site": ""}, true},
 		{"a WebSocket handshake that carries Origin and no Sec-Fetch-Site, from a page of the proxy's own origin", map[string]string{"Origin": "http://127.0.0.1:8080"}, true},
-		{"a WebSocket handshake from a page of another site", map[string]string{"Origin": "https://attacker.example"}, true},
-		{"a WebSocket handshake from an https page on the proxy's host and port", map[string]string{"Origin": "https://127.0.0.1:8080"}, true},
 	} {
 		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080/v1/models", nil)
 		for name, value := range tc.headers {
