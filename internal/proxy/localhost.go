@@ -22,11 +22,10 @@ func isIPAddressOrLocalhost(hostHeader string) bool {
 	return net.ParseIP(host) != nil || strings.EqualFold(host, "localhost")
 }
 
-// withoutPortAndBrackets also drops the dot that ends a fully qualified name.
 func withoutPortAndBrackets(hostHeader string) string {
 	host := hostHeader
 	if withoutPort, _, err := net.SplitHostPort(hostHeader); err == nil {
 		host = withoutPort
 	}
-	return strings.TrimSuffix(strings.Trim(host, "[]"), ".")
+	return strings.Trim(host, "[]")
 }

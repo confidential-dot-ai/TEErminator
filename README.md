@@ -36,6 +36,13 @@ $ cat SECRETTOKEN | ./teerminator remote auth localhost:12345 -
 
 The proxy forwards only a request whose `Host` is an IP address or `localhost`, and answers any other with `403`. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name must use the IP address instead.
 
+The proxy also answers `403` to a browser request from a web page it did not serve. A browser states the sender of a request in `Sec-Fetch-Site`, or in `Origin` when it sends no `Sec-Fetch-Site`, and a page cannot change either header. The proxy refuses a request whose `Sec-Fetch-Site` is anything but `same-origin` or `none`, and a request without that header whose `Origin` is not the proxy's own address. Without that rule, a web page in your browser could call the proxy at `127.0.0.1` and use the stored token. Command-line tools and SDKs send neither header and are unaffected. A `file://` page, a desktop app's page, a page on another local port and a link on another site to the local address are refused.
+
+Over plain HTTP a browser sends `Sec-Fetch-Site` only to `localhost`, a `127.x.x.x` address or `[::1]`. To any other address it sends no sender at all on a plain GET, such as a page load, an image or a script. The proxy therefore also answers `403` to the other spellings that reach a loopback listener: `0.0.0.0`, `[::]`, an IPv4-mapped address such as `[::ffff:127.0.0.1]`, and a name or address with a trailing dot. Two cases stay open:
+
+- A navigation you start yourself, from the address bar, a bookmark or a link in another app, is forwarded even when another site redirects it to the local address. That site cannot read the reply.
+- When the proxy is reached under any other address, such as a LAN address or a container gateway, a plain GET from a browser is forwarded. The page that caused it cannot read the reply.
+
 Remotes are deleted with `remote rm`, by local address or by the index printed by `remote ls`:
 
 ```
