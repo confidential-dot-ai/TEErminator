@@ -74,7 +74,7 @@ func withoutCredentials(remotes []config.Remote) []config.Remote {
 	stripped := make([]config.Remote, len(remotes))
 	for i, r := range remotes {
 		r.Token = ""
-		r.Remote = reducedURL(r.Remote)
+		r.Remote = r.PrintableURL()
 		stripped[i] = r
 	}
 	return stripped

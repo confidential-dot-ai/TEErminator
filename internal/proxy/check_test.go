@@ -110,6 +110,13 @@ func TestCheckRemote(t *testing.T) {
 			t.Fatalf("status = %s, want Failed", res.Status)
 		}
 	})
+
+	t.Run("invalid URL -> the detail leaves the URL out", func(t *testing.T) {
+		res := CheckRemote(ctx, config.Remote{Remote: "https://user:userinfo-secret@lb.example:port"}, cas)
+		if res.Status != config.StatusFailed || strings.Contains(res.Detail, "userinfo-secret") {
+			t.Fatalf("status = %s (%s), want Failed without the URL's userinfo", res.Status, res.Detail)
+		}
+	})
 }
 
 func TestVerdictResult(t *testing.T) {

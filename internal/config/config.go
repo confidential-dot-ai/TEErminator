@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -199,6 +200,27 @@ func ParseAttestMode(s string) (mode AttestMode, normalized, ok bool) {
 	default:
 		return "", false, false
 	}
+}
+
+// MalformedURL stands in for a remote URL that does not parse, wherever one is printed.
+const MalformedURL = "(malformed URL)"
+
+// INVARIANT: the error repeats no part of raw, which can hold credentials.
+func ParseRemoteURL(raw string) (*url.URL, error) {
+	target, err := url.Parse(raw)
+	if err != nil {
+		return nil, errors.New("malformed URL")
+	}
+	return target, nil
+}
+
+// PrintableURL is the remote URL without its userinfo, query and fragment, which can hold credentials.
+func (r Remote) PrintableURL() string {
+	target, err := ParseRemoteURL(r.Remote)
+	if err != nil {
+		return MalformedURL
+	}
+	return (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path}).String()
 }
 
 // Cert is a stored trust anchor, keyed by Fingerprint rather than CommonName:

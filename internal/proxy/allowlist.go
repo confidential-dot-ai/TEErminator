@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
@@ -78,7 +77,7 @@ var allowlistAttempt = attemptAllowlistFetch
 // attemptAllowlistFetch attests once and fetches the allowlist over that
 // attestation's leaf.
 func attemptAllowlistFetch(ctx context.Context, r config.Remote, extraCAs []config.Cert) (*AllowlistFetch, error) {
-	target, err := url.Parse(r.Remote)
+	target, err := config.ParseRemoteURL(r.Remote)
 	if err != nil {
 		return nil, fmt.Errorf("invalid remote URL: %w", err)
 	}
