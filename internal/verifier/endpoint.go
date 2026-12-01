@@ -355,9 +355,9 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 			Error string `json:"error"`
 		}
 		if resp.StatusCode == http.StatusServiceUnavailable && json.Unmarshal(body, &refusal) == nil && refusal.Error == "routes_stale" {
-			return nil, fmt.Errorf("attest-lb: the ingress refuses new attested sessions until its route manifest is fresh again (routes_stale): %s", body)
+			return nil, fmt.Errorf("attest-lb: the ingress refuses new attested sessions until its route manifest is fresh again (routes_stale): %q", body)
 		}
-		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %q", resp.StatusCode, body)
 	}
 
 	// (a) The exact leaf on this connection is what the evidence must bind and
