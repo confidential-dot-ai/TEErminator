@@ -51,7 +51,7 @@ $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
     --mode attest-lb --server-name <name-on-the-certificate> --measurements <hex,...>
 ```
 
-`--server-name` has no default. Without it, the certificate's name is checked against the URL host wherever a name is checked: on a remote without a mode, and on an `acme` front door. A remote reached by raw IP then passes only when the certificate carries an IP SAN, so ask the operator for the name on the front door's certificate. A `ta` front door is trusted by its chain to the attested mesh CA, and its name is not checked.
+`--server-name` has no default. Without it, the certificate's name is checked against the URL host wherever a name is checked: on a remote without a mode, and on an `acme` front door. A remote reached by raw IP then passes only when the certificate carries an IP SAN, so ask the operator for the name on the front door's certificate. Without an IP SAN the connection fails with `x509: cannot validate certificate for <ip> because it doesn't contain any IP SANs`: add the remote again with `--server-name`. A `ta` front door is trusted by its chain to the attested mesh CA, and its name is not checked.
 
 **In `acme` mode, a remote reached by raw IP needs `--server-name` set to the public hostname on the certificate** (e.g. `api.example.com`): a public ACME certificate names that domain, not the IP.
 

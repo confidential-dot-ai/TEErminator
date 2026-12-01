@@ -144,9 +144,14 @@ the files to download.
 
 `--operator-pkey` fixes where the node's policy record starts. `--trust-operator-key`
 names the keys whose signature on a policy is accepted. With either policy pin the
-verdict stays `Partial` unless the detail also reads `specific-cluster`, because the
-policy the front door's certificate was issued under is `ca-vouched`. The README's
-"Policy history" section has the details.
+verdict stays `Partial` in two cases:
+
+- The detail does not read `specific-cluster`. The policy the front door's certificate
+  was issued under is `ca-vouched`, so it counts only under a stored mesh CA.
+- The detail says the certificate `carries no matched-workload stamp`. Its issuing
+  policy was not checked, and storing a CA does not change that. Report it.
+
+The README's "Policy history" section has the details.
 
 Rules that fail closed:
 
