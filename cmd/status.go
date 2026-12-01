@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -42,16 +41,7 @@ any remote is Failed.`,
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 
-			results := make([]proxy.CheckResult, len(cfg.Remotes))
-			var wg sync.WaitGroup
-			for i := range cfg.Remotes {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					results[i] = proxy.CheckRemote(ctx, cfg.Remotes[i], cfg.Certs)
-				}()
-			}
-			wg.Wait()
+			results := proxy.CheckAll(ctx, cfg.Remotes, cfg.Certs)
 
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "Local\tRemote\tAuth\tMode\tStatus")

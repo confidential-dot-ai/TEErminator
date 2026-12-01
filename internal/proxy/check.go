@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
@@ -92,6 +93,22 @@ func CheckRemote(ctx context.Context, r config.Remote, extraCAs []config.Cert) C
 		return CheckResult{config.StatusFailed,
 			fmt.Sprintf("attestation mode %q is not implemented: the proxy blocks all traffic for this remote", r.Mode)}
 	}
+}
+
+// CheckAll runs CheckRemote for every remote concurrently and returns the
+// results in the order of remotes.
+func CheckAll(ctx context.Context, remotes []config.Remote, extraCAs []config.Cert) []CheckResult {
+	results := make([]CheckResult, len(remotes))
+	var wg sync.WaitGroup
+	for i := range remotes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = CheckRemote(ctx, remotes[i], extraCAs)
+		}()
+	}
+	wg.Wait()
+	return results
 }
 
 // verdictResult reports a passing attest-lb verdict: Partial when it leaves a
