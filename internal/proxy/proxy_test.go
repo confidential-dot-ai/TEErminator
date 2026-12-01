@@ -572,6 +572,17 @@ func TestUnknownAttestationModeRejected(t *testing.T) {
 	}
 }
 
+func TestARemoteWithAPinOutsideAttestLBDoesNotStart(t *testing.T) {
+	for _, mode := range []config.AttestMode{config.AttestNone, config.AttestTACert} {
+		_, err := StartWithOptions(context.Background(), "127.0.0.1:0", "https://example.com", Options{
+			Remote: config.Remote{Mode: mode, WorkloadName: "api"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "--workload requires --mode attest-lb") {
+			t.Errorf("mode %q with a workload pin: StartWithOptions = %v, want it refused", mode, err)
+		}
+	}
+}
+
 func TestInvalidRemoteURL(t *testing.T) {
 	ctx := context.Background()
 	_, err := Start(ctx, "127.0.0.1:0", "://bad-url", "")

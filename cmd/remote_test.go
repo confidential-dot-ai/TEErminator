@@ -96,34 +96,6 @@ func TestValidateImageManifestFlag(t *testing.T) {
 	}
 }
 
-// TestValidatePinModes covers the pin/mode guard: a pin stored on a remote no
-// verifier will ever read looks configured and silently protects nothing, so
-// it is refused at add time rather than at some later verification that never
-// runs.
-func TestValidatePinModes(t *testing.T) {
-	flags := []string{"--measurements", "--image-manifest", "--expected-rtmr3", "--operator-pkey", "--rtmr", "--init-data", "--sandbox-id",
-		"--workload", "--allowlist", "--component-set", "--min-tcb", "--tdx-tcb-status", "--route-digest", "--route-operator-key", "--routes-floor",
-		"--pin-policy", "--sigstore-trusted-root", "--trust-operator", "--trust-operator-key"}
-	all := make([]pinFlag, len(flags))
-	for i, f := range flags {
-		all[i] = pinFlag{f, "x"}
-	}
-	if err := validatePinModes(config.AttestEndpoint, all); err != nil {
-		t.Fatalf("validatePinModes(attest-lb, every pin) = %v, want nil", err)
-	}
-	if err := validatePinModes(config.AttestNone, []pinFlag{{"--min-tcb", ""}}); err != nil {
-		t.Fatalf("validatePinModes(no mode, no pins) = %v, want nil", err)
-	}
-	for _, mode := range []config.AttestMode{config.AttestNone, config.AttestTACert} {
-		for _, f := range flags {
-			err := validatePinModes(mode, []pinFlag{{f, "x"}})
-			if err == nil || !strings.Contains(err.Error(), f) {
-				t.Errorf("validatePinModes(%q, %s) = %v, want an error naming %s", mode, f, err, f)
-			}
-		}
-	}
-}
-
 func TestRemoteAddRefusesWorkloadPinsWithoutAttestLB(t *testing.T) {
 	allowlist, err := filepath.Abs(filepath.Join("..", "internal", "verifier", "testdata", "componentsets", "allowlist.json"))
 	if err != nil {

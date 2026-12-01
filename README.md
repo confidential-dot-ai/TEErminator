@@ -165,7 +165,8 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     (`--image-manifest`/`--rtmr`/`--expected-rtmr3`/`--operator-pkey`/`--tdx-tcb-status`) against SNP evidence is a
     hard error naming the platform, as is `--min-tcb` against TDX evidence — never a
     silently ignored option. Every pin in this list requires `--mode attest-lb`:
-    on any other mode nothing would read them.
+    on any other mode nothing would read them, so `remote add` refuses the pin and the
+    proxy does not start a stored remote that holds one.
   - **Policy history.** A replayed history proves which allowlist policies the node
     enforced since boot, in order, not that any of them is acceptable. Choose how to
     judge them; the two ways exclude each other, and both need an RTMR[3] seed:

@@ -108,25 +108,6 @@ func validateImageManifestFlag(path string) (string, error) {
 	return abs, nil
 }
 
-// validatePinModes rejects a pin stored on a remote that can never enforce it.
-// Only attest-lb verifies an attestation, so on any other mode these are inert:
-// the remote reads as configured, and the gap only surfaces much later — if
-// ever — as traffic that was never measured.
-func validatePinModes(mode config.AttestMode, pins []pinFlag) error {
-	if mode == config.AttestEndpoint {
-		return nil
-	}
-	for _, pin := range pins {
-		if pin.value != "" {
-			return fmt.Errorf("%s requires --mode attest-lb: mode %q does not verify an attestation, so the pin would be stored but never enforced", pin.flag, mode)
-		}
-	}
-	return nil
-}
-
-// pinFlag is a pin flag and its value, empty when unset.
-type pinFlag struct{ flag, value string }
-
 // validateRTMR3Flag validates the --expected-rtmr3 pin and returns the value to
 // store. Surrounding whitespace is trimmed here, at the flag boundary only: a
 // register pin is copy-pasted out of terminal output, so a trailing newline is
@@ -245,33 +226,6 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			trust := ""
-			if trustOperator {
-				trust = "true"
-			}
-			if err := validatePinModes(attestMode, []pinFlag{
-				{"--measurements", strings.Join(measurements, ",")},
-				{"--image-manifest", imageManifest},
-				{"--expected-rtmr3", rtmr3Stored},
-				{"--operator-pkey", operatorPkey},
-				{"--rtmr", strings.Join(rtmrs, ",")},
-				{"--init-data", initData},
-				{"--sandbox-id", sandboxID},
-				{"--workload", workload},
-				{"--allowlist", allowlistPath},
-				{"--component-set", strings.Join(componentSets, ",")},
-				{"--min-tcb", minTCB},
-				{"--tdx-tcb-status", strings.Join(tdxTCBStatus, ",")},
-				{"--route-digest", strings.Join(routeDigests, ",")},
-				{"--route-operator-key", strings.Join(routeKeyFiles, ",")},
-				{"--routes-floor", routesFloor},
-				{"--pin-policy", strings.Join(pinPolicies, ",")},
-				{"--sigstore-trusted-root", trustedRoot},
-				{"--trust-operator", trust},
-				{"--trust-operator-key", strings.Join(trustKeyFiles, ",")},
-			}); err != nil {
-				return err
-			}
 			if len(routeDigests) > 0 && len(routeKeyFiles) > 0 {
 				return fmt.Errorf("--route-digest and --route-operator-key are mutually exclusive: each is a complete route check; pass one")
 			}
@@ -385,6 +339,9 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TrustOperatorKeys:  trustOperatorKeys,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
+			if err := verifier.RequireAttestLBForPins(r); err != nil {
+				return err
+			}
 			if err := cfg.AddRemote(r); err != nil {
 				return err
 			}

@@ -189,6 +189,50 @@ func operatorSeed(path string) ([RegisterSize]byte, error) {
 	return runtimemeasure.Seed(pemBytes), nil
 }
 
+var errSealedPolicyRemoved = errors.New("static_allowlist and init_data are no longer supported (c8s does not seal the allowlist into its mesh CA); remove the remote and add it again without them, and pin the init-data digest with init_data_digest instead")
+
+// RequireAttestLBForPins refuses a pin on a remote outside attest-lb, the only mode that checks pins.
+func RequireAttestLBForPins(r config.Remote) error {
+	if r.Mode == config.AttestEndpoint {
+		return nil
+	}
+	if r.StaticAllowlist || r.InitData != "" {
+		return errSealedPolicyRemoved
+	}
+	// An all-zero floor gates nothing.
+	hasTCBFloor := r.MinTCB != nil && *r.MinTCB != (config.TCBFloor{})
+	pins := []struct {
+		flag  string
+		isSet bool
+	}{
+		{"--measurements", len(r.Measurements) > 0},
+		{"--image-manifest", r.ImageManifestPath != ""},
+		{"--expected-rtmr3", r.ExpectedRTMR3 != ""},
+		{"--operator-pkey", r.OperatorPubkeyPath != ""},
+		{"--rtmr", len(r.RTMRs) > 0},
+		{"--init-data", r.InitDataDigest != ""},
+		{"--sandbox-id", r.SandboxID != ""},
+		{"--workload", r.WorkloadName != ""},
+		{"--allowlist", r.AllowlistPath != ""},
+		{"--component-set", len(r.ComponentSets) > 0},
+		{"--min-tcb", hasTCBFloor},
+		{"--tdx-tcb-status", len(r.TDXTCBStatus) > 0},
+		{"--route-digest", len(r.RouteDigests) > 0},
+		{"--route-operator-key", len(r.RouteOperatorKeys) > 0},
+		{"--routes-floor", r.RouteFloor != ""},
+		{"--pin-policy", len(r.PinnedPolicies) > 0},
+		{"--sigstore-trusted-root", r.SigstoreTrustedRoot != ""},
+		{"--trust-operator", r.TrustOperator},
+		{"--trust-operator-key", len(r.TrustOperatorKeys) > 0},
+	}
+	for _, pin := range pins {
+		if pin.isSet {
+			return fmt.Errorf("%s requires --mode attest-lb: mode %q does not verify an attestation, so the pin would never be checked", pin.flag, r.Mode)
+		}
+	}
+	return nil
+}
+
 // loadPlatformPins resolves a remote's platform pins; every failure is a
 // configuration error.
 func loadPlatformPins(r config.Remote) (platformPins, error) {
@@ -245,7 +289,7 @@ func loadPlatformPins(r config.Remote) (platformPins, error) {
 		}
 	}
 	if r.StaticAllowlist || r.InitData != "" {
-		return platformPins{}, fmt.Errorf("configuration error: static_allowlist and init_data are no longer supported (c8s does not seal the allowlist into its mesh CA); remove the remote and add it again without them, and pin the init-data digest with init_data_digest instead")
+		return platformPins{}, fmt.Errorf("configuration error: %w", errSealedPolicyRemoved)
 	}
 	statuses, err := ParseTDXTCBStatuses(r.TDXTCBStatus)
 	if err != nil {

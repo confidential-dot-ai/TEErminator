@@ -253,6 +253,9 @@ func parseExtraCAs(extraCAs []config.Cert) ([]*x509.Certificate, error) {
 }
 
 func newH3Transport(target *url.URL, opts Options) (*h3Transport, error) {
+	if err := verifier.RequireAttestLBForPins(opts.Remote); err != nil {
+		return nil, err
+	}
 	tlsCfg, err := upstreamTLSConfig(target, opts.Remote, opts.ExtraCAs)
 	if err != nil {
 		return nil, err
