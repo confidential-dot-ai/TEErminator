@@ -126,7 +126,7 @@ Start from the platform, then add what the user needs to be sure of.
 | To require | Pass | Vouched by |
 |---|---|---|
 | The node image, AMD SEV-SNP | `--measurements <96-hex,...>` | Hardware |
-| The node image, Intel TDX | `--image-manifest <file>`, or `--measurements` with `--rtmr 1=<hex>,2=<hex>` (MRTD alone is not an image identity) | Hardware |
+| The node image, Intel TDX | `--image-manifest <file>`, or `--measurements` with `--rtmr 1=<hex>,2=<hex>` (MRTD alone is not an image identity); `--operator-pkey` in the last row works only with `--image-manifest` | Hardware |
 | A minimum SNP firmware level | `--min-tcb <bootloader,tee,snp,microcode>` | Hardware |
 | An Intel TCB status | `--tdx-tcb-status UpToDate[,...]` (contacts Intel on every attestation) | Intel |
 | The workload that answers | `--workload <name>` | Mesh CA |
