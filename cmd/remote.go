@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/proxy"
 	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/TEErminator/internal/routes"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
@@ -223,6 +224,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		taImages      string
 		operatorKeys  string
 		allowPartial  bool
+		allowHosts    []string
+		allowOrigins  []string
 	)
 
 	cmd := &cobra.Command{
@@ -343,6 +346,12 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := proxy.ValidateAllowedHosts(allowHosts); err != nil {
+				return fmt.Errorf("--allow-host: %w", err)
+			}
+			if err := proxy.ValidateAllowedOrigins(allowOrigins); err != nil {
+				return fmt.Errorf("--allow-origin: %w", err)
+			}
 
 			serverName, defaulted := defaultServerName(remoteURL, serverName)
 
@@ -375,6 +384,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TAImages:           taImagesStored,
 				OperatorKeys:       operatorKeyBundle,
 				AllowPartial:       allowPartial,
+				AllowedHosts:       allowHosts,
+				AllowedOrigins:     allowOrigins,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			// INVARIANT: the remote checked here is the remote stored.
@@ -432,6 +443,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
 	f.BoolVar(&allowPartial, "allow-partial", false, "forward even when the verdict is Partial (a passing attestation that leaves a property, such as the route or the policy history, unproven). Without it the proxy refuses to forward on a Partial verdict and `status` exits non-zero. Requires --mode attest-lb")
+	f.StringSliceVar(&allowHosts, "allow-host", nil, "DNS names a client may address the local proxy by, besides an IP address and localhost, such as host.docker.internal (repeatable / comma-separated). A request addressed to any other name gets 403. Whoever answers the lookup of an allowed name can point a browser at the proxy under it, so prefer an IP address where the client can use one")
+	f.StringSliceVar(&allowOrigins, "allow-origin", nil, "origins whose pages may call the local proxy from a browser and use the stored token, each written as the browser sends it, such as http://localhost:3000 (repeatable / comma-separated). A plain http origin is accepted only for localhost or a loopback address. A request from any other page gets 403")
 	return cmd
 }
 
