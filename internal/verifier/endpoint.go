@@ -463,6 +463,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		if err := verifyWebPKIChain(servingLeaf, resp.TLS.PeerCertificates[1:], serverName, e.webPKIRoots, now); err != nil {
 			return nil, fmt.Errorf("attest-lb: ACME serving leaf: %w", err)
 		}
+	default:
+		return nil, fmt.Errorf("attest-lb: front_door_mode %q has no serving-leaf trust rule", bundle.FrontDoorMode)
 	}
 
 	// (i) Measurement policy. Without an image manifest the launch-digest
