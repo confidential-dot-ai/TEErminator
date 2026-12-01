@@ -194,6 +194,10 @@ type Remote struct {
 	// AllowPartial forwards over a Partial verdict, which is refused by
 	// default.
 	AllowPartial bool `json:"allow_partial,omitempty"`
+	// AllowedHosts are the DNS names a request may be addressed to besides an IP address and localhost.
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
+	// AllowedOrigins are the origins whose pages may call the proxy from a browser.
+	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.

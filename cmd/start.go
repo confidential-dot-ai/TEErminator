@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -71,12 +72,12 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 				out:      out,
 				tunnels:  make(map[string]runningTunnel),
 			}
-			// The initial reconcile is strict: a remote that cannot start
-			// (e.g. its port is taken) aborts startup, as before. Later
-			// reloads only log, so a bad edit never kills a running daemon.
-			if err := d.reconcile(ctx, cfg, true); err != nil {
-				d.stopAll()
-				return err
+			notStarted := d.reconcile(ctx, cfg)
+			if d.servesNoRemote() {
+				return fmt.Errorf("no remote started: %w", notStarted)
+			}
+			if notStarted != nil {
+				fmt.Fprintf(os.Stderr, "serving %d of %d remotes; not started:\n%v\n", len(d.tunnels), len(cfg.Remotes), notStarted)
 			}
 
 			hup := make(chan os.Signal, 1)
@@ -169,17 +170,16 @@ func (d *daemon) reload(ctx context.Context) {
 		fmt.Fprintf(os.Stderr, "config changed but could not be reloaded: %v\n", err)
 		return
 	}
-	if err := d.reconcile(ctx, cfg, false); err != nil {
-		fmt.Fprintf(os.Stderr, "config reload: %v\n", err)
+	if notStarted := d.reconcile(ctx, cfg); notStarted != nil {
+		fmt.Fprintf(os.Stderr, "config reload: %v\n", notStarted)
 	}
 }
 
 // reconcile makes the running tunnels match cfg: it stops tunnels whose
 // remote is gone or whose policy (or the trust store) changed, and starts
-// tunnels for remotes not yet running. When strict is set the first tunnel
-// that fails to start aborts with its error; otherwise failures are logged
-// and the remaining remotes still start.
-func (d *daemon) reconcile(ctx context.Context, cfg *config.Config, strict bool) error {
+// tunnels for remotes not yet running. A remote that cannot start is left
+// out, and the returned error names each one.
+func (d *daemon) reconcile(ctx context.Context, cfg *config.Config) error {
 	desired := make(map[string]string, len(cfg.Remotes))
 	for _, r := range cfg.Remotes {
 		desired[r.Local] = tunnelKey(r, cfg.Certs)
@@ -196,6 +196,7 @@ func (d *daemon) reconcile(ctx context.Context, cfg *config.Config, strict bool)
 		fmt.Fprintf(d.out, "Stopped %s -> %s\n", local, rt.remote)
 	}
 
+	var notStarted []error
 	for _, r := range cfg.Remotes {
 		if _, ok := d.tunnels[r.Local]; ok {
 			continue
@@ -213,17 +214,17 @@ func (d *daemon) reconcile(ctx context.Context, cfg *config.Config, strict bool)
 			ExtraCAs: cfg.Certs,
 		})
 		if err != nil {
-			err = fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.Remote, err)
-			if strict {
-				return err
-			}
-			fmt.Fprintf(os.Stderr, "%v\n", err)
+			notStarted = append(notStarted, fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.Remote, err))
 			continue
 		}
 		d.tunnels[r.Local] = runningTunnel{key: desired[r.Local], remote: r.Remote, tunnel: t}
 		fmt.Fprintf(d.out, "Listening on %s -> %s\n", r.Local, r.Remote)
 	}
-	return nil
+	return errors.Join(notStarted...)
+}
+
+func (d *daemon) servesNoRemote() bool {
+	return len(d.tunnels) == 0
 }
 
 // stopAll stops every running tunnel.
