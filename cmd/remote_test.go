@@ -15,27 +15,31 @@ import (
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 )
 
-func TestDefaultServerName(t *testing.T) {
-	tests := []struct {
-		name          string
-		remoteURL     string
-		explicit      string
-		want          string
-		wantDefaulted bool
+func TestRemoteAddStoresTheServerNameItWasGiven(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
 	}{
-		{"IP remote, no override", "https://100.107.26.45:32123/", "", defaultC8sServerName, true},
-		{"IPv6 remote, no override", "https://[2001:db8::1]:443/", "", defaultC8sServerName, true},
-		{"DNS remote, no override", "https://api.example.com/v1/", "", "", false},
-		{"IP remote, explicit override wins", "https://100.107.26.45:32123/", "lb.internal", "lb.internal", false},
-		{"explicit IP override disables the default", "https://100.107.26.45:32123/", "100.107.26.45", "100.107.26.45", false},
-		{"unparseable URL", "://bad", "", "", false},
-	}
-	for _, tc := range tests {
+		{"IP remote, no --server-name", nil, ""},
+		{"IP remote, --server-name", []string{"--server-name", "router.example"}, "router.example"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, defaulted := defaultServerName(tc.remoteURL, tc.explicit)
-			if got != tc.want || defaulted != tc.wantDefaulted {
-				t.Errorf("defaultServerName(%q, %q) = (%q, %v), want (%q, %v)",
-					tc.remoteURL, tc.explicit, got, defaulted, tc.want, tc.wantDefaulted)
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			cmd := newRemoteAddCmd("teerm")
+			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://192.0.2.1/"}, tc.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Remotes) != 1 {
+				t.Fatalf("stored %d remotes, want 1", len(cfg.Remotes))
+			}
+			if got := cfg.Remotes[0].ServerName; got != tc.want {
+				t.Errorf("stored server_name = %q, want %q", got, tc.want)
 			}
 		})
 	}
