@@ -82,11 +82,13 @@ func TestARequestForAnotherHostIsNotForwarded(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	if status := statusFor("attacker.example:" + port); status != http.StatusForbidden {
-		t.Errorf("a request for attacker.example = %d, want %d", status, http.StatusForbidden)
+	for _, name := range []string{"attacker.example", "localhost."} {
+		if status := statusFor(name + ":" + port); status != http.StatusForbidden {
+			t.Errorf("a request for %s = %d, want %d", name, status, http.StatusForbidden)
+		}
 	}
 	if got := received.soFar(); len(got) != 0 {
-		t.Fatalf("the remote received requests for attacker.example with Authorization %q, want no request", got)
+		t.Fatalf("the remote received requests for another name with Authorization %q, want no request", got)
 	}
 
 	if status := statusFor("localhost:" + port); status != http.StatusOK {
