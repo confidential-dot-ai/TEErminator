@@ -18,7 +18,8 @@ with it, follow the README and say in your hand-off that this file is stale.
   which TEErminator adds to forwarded requests. Your process does not need the token.
 - **Front door**: the TLS endpoint of a C8s (confidential Kubernetes) cluster.
 - **attest-lb**: the attestation mode that verifies a front door. `--mode attest-lb`
-  turns it on. `ta-cert` is a reserved mode that is not implemented.
+  turns it on. `ta-cert` is a reserved mode that is not implemented, and
+  `--discovery-url` is reserved for it.
 - **Pin**: a value you require the attestation to match, given as a flag to
   `remote add`.
 - **Mesh CA**: the certificate authority inside the cluster's Trust Authority. It
@@ -49,12 +50,12 @@ with it, follow the README and say in your hand-off that this file is stale.
 | `teerminator remote auth <local-addr\|index> <token-file\|->` | Stores a bearer token; `-` reads stdin |
 | `teerminator remote ls` | Lists remotes with their last checked status |
 | `teerminator remote rm <local-addr\|index>` | Removes a remote |
-| `teerminator status` | Verifies every remote now; exits non-zero when any is `Failed`, or `Partial` without `--allow-partial` |
+| `teerminator status [--timeout <duration>]` | Verifies every remote now; exits non-zero when any is `Failed`, or `Partial` without `--allow-partial` |
 | `teerminator start` | Runs the proxy in the foreground until interrupted |
 | `teerminator certs add <ca.pem>` | Stores a CA certificate |
 | `teerminator certs` | Lists stored CA certificates |
 | `teerminator certs rm <fingerprint\|common name>` | Removes one |
-| `teerminator allowlist fetch <local-addr> -o <file> [--pin]` | Saves the allowlist named by the cluster's attestation |
+| `teerminator allowlist fetch <local-addr> --output <file> [--pin] [--force] [--timeout <duration>]` | Saves the allowlist named by the cluster's attestation; `--force` overwrites an existing file |
 
 The config file is `teerminator/config.json` in the user config directory:
 `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS,
@@ -82,6 +83,14 @@ teerminator start
 Send requests to `http://127.0.0.1:8080/` while `start` runs. When attestation of an
 `attest-lb` remote fails, the proxy refuses the request. It does not fall back to an
 unverified connection.
+
+The proxy answers a request addressed to an IP address or `localhost`, and refuses
+one that carries a browser's `Origin` or `Sec-Fetch-Site` header. A browser's plain
+GET to a LAN or container address carries neither and is forwarded: the README lists
+the cases. `remote add --allow-host <name>` lets a client address the proxy by another
+DNS name, such as `host.docker.internal`. `remote add --allow-origin <origin>` lets
+the pages of that origin call it. Both widen who can use the stored token, so pass
+them only when the user asks.
 
 Each attestation binds the exact serving certificate, and forwarded connections must
 present that certificate. A verdict is reused for up to one minute, and never past
@@ -135,9 +144,11 @@ Start from the platform, then add what the user needs to be sure of.
 | The node image, Intel TDX | `--image-manifest <file>`, or `--measurements` with `--rtmr 1=<hex>,2=<hex>` (MRTD alone is not an image identity); `--operator-pkey` in the last row works only with `--image-manifest` | Hardware |
 | A minimum SNP firmware level | `--min-tcb <bootloader,tee,snp,microcode>` | Hardware |
 | An Intel TCB status | `--tdx-tcb-status UpToDate[,...]` (contacts Intel on every attestation) | Intel |
+| The init-data document the node was launched with | `--init-data <sha256-hex>`, the document's SHA-256 | Hardware |
 | The workload that answers | `--workload <name>` | Mesh CA |
 | The exact allowlist | `--allowlist <file>` | Mesh CA |
 | A C8s component set | `--component-set <version>[@sha256:<hex>]` | Mesh CA |
+| One pod sandbox | `--sandbox-id <id>` | Mesh CA |
 | These exact routes | `--route-digest <hex,...>` | Hardware, against your pin |
 | Routes the operator signed | `--route-operator-key <pem>`, on a remote whose URL has a DNS name; add `--routes-floor <revision>:<digest>` at `remote add` to refuse older routes across restarts | Hardware, plus the operator's signature |
 | Every cluster pin, read from what the router publishes | `--ta-images <file> --operator-keys <pem>` | Hardware, plus the operator's signature |
