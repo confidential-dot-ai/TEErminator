@@ -5,7 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"slices"
+	"sync"
 	"testing"
 )
 
@@ -56,10 +57,8 @@ func TestTheListenHostNameIsNotForwardedEither(t *testing.T) {
 }
 
 func TestARequestForAnotherHostIsNotForwarded(t *testing.T) {
-	var forwarded atomic.Int32
-	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		forwarded.Add(1)
-	}))
+	var received authorizationsReceived
+	backend := httptest.NewServer(http.HandlerFunc(received.keep))
 	defer backend.Close()
 	tunnel := startTunnel(t, context.Background(), backend.URL, "stored-token")
 	_, port, err := net.SplitHostPort(tunnel.Addr())
@@ -84,14 +83,32 @@ func TestARequestForAnotherHostIsNotForwarded(t *testing.T) {
 	if status := statusFor("attacker.example:" + port); status != http.StatusForbidden {
 		t.Errorf("a request for attacker.example = %d, want %d", status, http.StatusForbidden)
 	}
-	if n := forwarded.Load(); n != 0 {
-		t.Fatalf("the remote received %d requests for attacker.example, want 0", n)
+	if got := received.soFar(); len(got) != 0 {
+		t.Fatalf("the remote received requests for attacker.example with Authorization %q, want no request", got)
 	}
 
 	if status := statusFor("localhost:" + port); status != http.StatusOK {
 		t.Errorf("a request for localhost = %d, want %d", status, http.StatusOK)
 	}
-	if n := forwarded.Load(); n != 1 {
-		t.Errorf("the remote received %d requests for localhost, want 1", n)
+	if got := received.soFar(); !slices.Equal(got, []string{"Bearer stored-token"}) {
+		t.Errorf("the remote received requests for localhost with Authorization %q, want one with the stored token", got)
 	}
+}
+
+// authorizationsReceived keeps the Authorization header of each request a stand-in remote receives.
+type authorizationsReceived struct {
+	mu   sync.Mutex
+	kept []string
+}
+
+func (a *authorizationsReceived) keep(_ http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kept = append(a.kept, r.Header.Get("Authorization"))
+}
+
+func (a *authorizationsReceived) soFar() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.kept)
 }
