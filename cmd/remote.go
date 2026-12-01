@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/proxy"
 	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/TEErminator/internal/routes"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
@@ -218,6 +219,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		trustedRoot   string
 		trustOperator bool
 		trustKeyFiles []string
+		allowHosts    []string
+		allowOrigins  []string
 	)
 
 	cmd := &cobra.Command{
@@ -338,6 +341,12 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := proxy.ValidateAllowedHosts(allowHosts); err != nil {
+				return fmt.Errorf("--allow-host: %w", err)
+			}
+			if err := proxy.ValidateAllowedOrigins(allowOrigins); err != nil {
+				return fmt.Errorf("--allow-origin: %w", err)
+			}
 
 			cfg, err := config.Load()
 			if err != nil {
@@ -376,6 +385,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				PinnedPolicies:     pinPoliciesStored,
 				TrustOperator:      trustOperator,
 				TrustOperatorKeys:  trustOperatorKeys,
+				AllowedHosts:       allowHosts,
+				AllowedOrigins:     allowOrigins,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := cfg.AddRemote(r); err != nil {
@@ -417,6 +428,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&trustedRoot, "sigstore-trusted-root", "", "Sigstore trusted_root.json that a seed: --pin-policy's release statement signature verifies under, offline. Required by, and only valid with, a seed: --pin-policy")
 	f.BoolVar(&trustOperator, "trust-operator", false, "accept every policy in the node's replayed history, and the one the mesh leaf was issued under, only when the Trust Authority (CDS) stores its document with a write token signed under --trust-operator-key: each one is fetched from /allowlist/objects/sha256/<hex>, re-hashed, and its token verified. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=) and --trust-operator-key; excludes --pin-policy")
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
+	f.StringSliceVar(&allowHosts, "allow-host", nil, "DNS names a client may address the local proxy by, besides an IP address and localhost, such as host.docker.internal (repeatable / comma-separated). A request addressed to any other name gets 403. Whoever answers the lookup of an allowed name can point a browser at the proxy under it, so prefer an IP address where the client can use one")
+	f.StringSliceVar(&allowOrigins, "allow-origin", nil, "origins whose pages may call the local proxy from a browser and use the stored token, each written as the browser sends it, such as http://localhost:3000 (repeatable / comma-separated). A plain http origin is accepted only for localhost or a loopback address. A request from any other page gets 403")
 	return cmd
 }
 

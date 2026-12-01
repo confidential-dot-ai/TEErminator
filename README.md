@@ -34,11 +34,35 @@ $ ./teerminator remote add localhost:12345 https://example.com/v2/
 $ cat SECRETTOKEN | ./teerminator remote auth localhost:12345 -
 ```
 
-The proxy forwards only a request whose `Host` is an IP address or `localhost`. It answers any other with `403`, and that includes `localhost.` with a trailing dot. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name must use the IP address instead.
+The proxy forwards only a request whose `Host` is an IP address or `localhost`. It answers any other with `403`, and that includes `localhost.` with a trailing dot. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name should use the IP address instead.
 
-The proxy also answers `403` to a request that carries `Sec-Fetch-Site` or `Origin`. A browser adds `Sec-Fetch-Site` to each request it sends over plain HTTP to `localhost`, a `127.x.x.x` address or `[::1]`, and `Origin` to each POST and WebSocket handshake. A page cannot change or remove either header. Without that rule, a web page in your browser could call the proxy at `127.0.0.1` and use the stored token. So a request from a current browser to one of those addresses gets `403`, whether it comes from the address bar, a page on any site, a `file://` page or a desktop app's page.
+Where a client can only use a name, such as `host.docker.internal` from a container or a Compose service name, allow that name when you add the remote:
+
+```
+$ ./teerminator remote add localhost:12345 https://example.com/v2/ --allow-host host.docker.internal
+```
+
+The proxy then also forwards a request addressed to exactly that name. That brings back, for this one name, the risk the rule above removes. Unless the hosts file fixes the name on each machine whose browser can reach the proxy, whoever answers the name's lookup can serve a page under the name, then point the name at the proxy, and read the reply to each GET that page sends. On most networks that is the DNS server, and for a single-label or `.local` name it can be any device nearby. An IP address has no lookup, so prefer it wherever the client can use one.
+
+A container reaches the proxy only when the proxy listens on an address the container can reach. The proxy asks its clients for no credentials, so it then forwards for every machine that can reach that address.
+
+The proxy also answers `403` to a request that carries `Sec-Fetch-Site` or `Origin`. A browser adds `Sec-Fetch-Site` to each request it sends over plain HTTP to `localhost`, a `127.x.x.x` address or `[::1]`, and `Origin` to each POST and WebSocket handshake. A page cannot change or remove either header. Without that rule, a web page in your browser could call the proxy at `127.0.0.1` and use the stored token. So a request from a current browser to one of those addresses gets `403`, whether it comes from the address bar, a page on any site, a `file://` page or a desktop app's page, unless you allow the page's origin as described below.
 
 Command-line tools and SDKs send neither header and are unaffected. A WebSocket client that adds `Origin` by default must leave it out, as `suppress_origin=True` does in Python's `websocket-client`. A reverse proxy that relays a browser's requests passes their headers on, so those requests get `403` too.
+
+To let a page call the proxy, allow its origin when you add the remote, written as the browser sends it:
+
+```
+$ ./teerminator remote add localhost:12345 https://example.com/v2/ --allow-origin http://localhost:3000
+```
+
+The proxy then forwards a request whose only `Origin` header is exactly that origin. A request that carries `Sec-Fetch-Site` and no `Origin`, such as an image, still gets `403`. Every page of an allowed origin can use the stored token: that includes a script injected into the page, and another program that later serves pages on the same port. The origin of a desktop app, such as `tauri://localhost` or `app://-`, is shared by every app built the same way.
+
+- A plain `http` origin is accepted only for `localhost` or a loopback address, because anyone on the network path can imitate one on another machine.
+- The value `null`, which a browser sends as the `Origin` of a `file://` page, is refused. So are a `file://` origin and a wildcard.
+- The origin of a desktop app or a browser extension is written exactly as the app sends it.
+- The proxy adds no CORS headers of its own. The remote's headers pass through, and they decide whether the page can read a reply. The request is forwarded with the token whether or not the page can read the reply.
+- Removing an allowed origin does not close a WebSocket that its page already opened. Restart the daemon to close it.
 
 To an address other than those three, a browser sends neither header on a plain GET, such as a page load, an image or a script. The proxy therefore also answers `403` to three other ways to address a loopback listener: `0.0.0.0`, `[::]` and an IPv4-mapped address such as `[::ffff:127.0.0.1]`. Two cases stay open, and in both a page of another origin cannot read the reply:
 
@@ -453,6 +477,12 @@ $ ./teerminator certs rm <fingerprint|common name>
 removes exactly one certificate: a selector matching several — e.g. the shared
 `c8s Mesh CA` name with more than one mesh CA stored — removes nothing and lists the
 matching fingerprints to pick from.
+
+### Starting
+
+`start` serves every remote that can start. A remote that cannot, for example because
+its port is taken, is reported on stderr and skipped, and the daemon tries it again
+each time it reloads the config. `start` exits with an error only when no remote starts.
 
 ### Live config reload
 

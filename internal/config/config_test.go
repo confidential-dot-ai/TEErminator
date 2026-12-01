@@ -140,6 +140,7 @@ func TestLoadAcceptsEveryWrittenKey(t *testing.T) {
 			RouteDigests: []string{"ab"}, RouteOperatorKeys: []string{"k"},
 			RouteFloor: "1:ab", OperatorPubkeyPath: "/o", RTMRs: []string{"1=ab"}, InitDataDigest: "cd", SandboxID: "sb", ComponentSets: []string{"0.43.0"},
 			PinnedPolicies: []string{"sha256:ab"}, SigstoreTrustedRoot: "/t", TrustOperator: true, TrustOperatorKeys: []string{"k"}, StaticAllowlist: true, InitData: "x",
+			AllowedHosts: []string{"host.docker.internal"}, AllowedOrigins: []string{"http://localhost:3000"},
 			Pin: &CertPin{SHA256: "h", NotAfter: "n", PEM: "p"},
 		}},
 		Certs: []Cert{{Fingerprint: "f", CommonName: "c", PEM: "p"}},

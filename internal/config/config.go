@@ -180,6 +180,10 @@ type Remote struct {
 	// TrustOperatorKeys holds the PEM ECDSA public keys TrustOperator accepts
 	// signatures from, one PUBLIC KEY block per entry.
 	TrustOperatorKeys []string `json:"trust_operator_keys,omitempty"`
+	// AllowedHosts are the DNS names a request may be addressed to besides an IP address and localhost.
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
+	// AllowedOrigins are the origins whose pages may call the proxy from a browser.
+	AllowedOrigins []string `json:"allowed_origins,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.

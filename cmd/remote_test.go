@@ -417,3 +417,55 @@ func TestRemoteAddReleaseSeed(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoteAddAllowedHostsAndOrigins(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		args        []string
+		wantHosts   []string
+		wantOrigins []string
+		wantErr     string
+	}{
+		{"neither", nil, nil, nil, ""},
+		{"a host and an origin", []string{"--allow-host", "host.docker.internal", "--allow-origin", "http://localhost:3000"}, []string{"host.docker.internal"}, []string{"http://localhost:3000"}, ""},
+		{"comma-separated and repeated", []string{"--allow-host", "host.docker.internal,teerminator", "--allow-origin", "http://localhost:3000", "--allow-origin", "app://obsidian.md"}, []string{"host.docker.internal", "teerminator"}, []string{"http://localhost:3000", "app://obsidian.md"}, ""},
+		{"a host with a port", []string{"--allow-host", "host.docker.internal:8080"}, nil, nil, "--allow-host"},
+		{"a wildcard host beside a good one", []string{"--allow-host", "host.docker.internal,*.internal"}, nil, nil, "--allow-host"},
+		{"the origin of a page with none of its own", []string{"--allow-origin", "null"}, nil, nil, "--allow-origin"},
+		{"an origin with a path", []string{"--allow-origin", "http://localhost:3000/"}, nil, nil, "--allow-origin"},
+		{"a plain http origin on another machine", []string{"--allow-origin", "http://chat.example"}, nil, nil, "--allow-origin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			cmd := newRemoteAddCmd("teerm")
+			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://lb.example"}, tc.args...))
+			cmd.SilenceUsage = true
+			err := cmd.Execute()
+			cfg, loadErr := config.Load()
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("remote add %v = %v, want an error containing %q", tc.args, err, tc.wantErr)
+				}
+				if len(cfg.Remotes) != 0 {
+					t.Fatalf("remote add %v stored %d remotes, want none", tc.args, len(cfg.Remotes))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("remote add %v = %v, want it accepted", tc.args, err)
+			}
+			if len(cfg.Remotes) != 1 {
+				t.Fatalf("remote add %v stored %d remotes, want one", tc.args, len(cfg.Remotes))
+			}
+			if got := cfg.Remotes[0].AllowedHosts; !slices.Equal(got, tc.wantHosts) {
+				t.Errorf("allowed_hosts = %q, want %q", got, tc.wantHosts)
+			}
+			if got := cfg.Remotes[0].AllowedOrigins; !slices.Equal(got, tc.wantOrigins) {
+				t.Errorf("allowed_origins = %q, want %q", got, tc.wantOrigins)
+			}
+		})
+	}
+}
