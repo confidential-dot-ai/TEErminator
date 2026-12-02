@@ -219,6 +219,9 @@ func RemoteKey(host string, r config.Remote, files map[string][]byte, pinnedCAs 
 	sorted('p', r.PinnedPolicies)
 	field('T', []byte(strconv.FormatBool(r.TrustOperator)))
 	sorted('o', r.TrustOperatorKeys)
+	field('P', []byte(r.PolicyPin))
+	field('L', []byte(r.LogFloor))
+	field('U', []byte(strconv.FormatBool(r.AllowUnprovenPosition)))
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		field('a', []byte(path))
 		field('h', files[path])

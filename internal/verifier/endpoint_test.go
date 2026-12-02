@@ -249,6 +249,8 @@ type bundleSpec struct {
 	allowlist http.HandlerFunc
 	// routes, when set, answers GET /.well-known/c8s/routes.
 	routes http.HandlerFunc
+	// log, when set, answers GET /.well-known/c8s/log.
+	log http.HandlerFunc
 	// objects, when set, answers GET /allowlist/objects/sha256/...
 	objects http.HandlerFunc
 	// measuredPolicies is the bundle's measured_policies list; nil omits it.
@@ -266,6 +268,10 @@ func (f *lbFixture) newServer(t *testing.T, spec bundleSpec) *httptest.Server {
 		}
 		if spec.allowlist != nil && r.URL.Path == allowlistRoute {
 			spec.allowlist(w, r)
+			return
+		}
+		if spec.log != nil && r.URL.Path == wellKnownLog {
+			spec.log(w, r)
 			return
 		}
 		if spec.routes != nil && r.URL.Path == wellKnownRoutes {
@@ -404,6 +410,8 @@ type stubClaims struct {
 	// initDataMatch answers an init-data pin: the stub reports a match only
 	// when the pin equals it.
 	initDataMatch []byte
+	// initData is the HOST_DATA or MR_CONFIG_ID claim.
+	initData []byte
 }
 
 // stubCalls records what the attester handed the evidence seam.
@@ -449,6 +457,7 @@ func stubEvidenceClaims(t *testing.T, sc stubClaims) *stubCalls {
 				LaunchDigest: sc.launchDigest,
 				TCB:          sc.tcb,
 				PlatformData: sc.platformData,
+				InitData:     sc.initData,
 			},
 			TCBStatus:     sc.tcbStatus,
 			InitDataMatch: initDataMatch(pins.initData, sc.initDataMatch),

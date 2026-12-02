@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 // Ref names one entry of a log.
@@ -15,6 +17,23 @@ type Ref struct {
 
 // String is the "<seq>:<hash hex>" form a manifest and a floor use.
 func (r Ref) String() string { return fmt.Sprintf("%d:%x", r.Seq, r.Hash) }
+
+// ParseRef reads the "<seq>:<hash hex>" form String writes.
+func ParseRef(s string) (Ref, error) {
+	seq, hash, ok := strings.Cut(s, ":")
+	if !ok {
+		return Ref{}, fmt.Errorf("%q is not <seq>:<hash>", s)
+	}
+	n, err := strconv.ParseUint(seq, 10, 64)
+	if err != nil || strconv.FormatUint(n, 10) != seq {
+		return Ref{}, fmt.Errorf("%q: seq is not a decimal integer", s)
+	}
+	h, err := parseHash(hash)
+	if err != nil {
+		return Ref{}, fmt.Errorf("%q: %w", s, err)
+	}
+	return Ref{Seq: n, Hash: h}, nil
+}
 
 // Manifest is the cluster manifest a policy entry carries: the digests of
 // the documents in force after the entry applies.

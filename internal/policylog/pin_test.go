@@ -1,6 +1,7 @@
 package policylog
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -127,5 +128,21 @@ func TestKeySetDigestIgnoresOrderAndDuplicates(t *testing.T) {
 	}
 	if got, _ := KeySetDigest(keys[:1]); got == want {
 		t.Errorf("KeySetDigest(one key) = KeySetDigest(two keys)")
+	}
+}
+
+func TestParseRef(t *testing.T) {
+	hash := strings.Repeat("ab", 32)
+	want := Ref{Seq: 8, Hash: [32]byte(bytes.Repeat([]byte{0xab}, 32))}
+	if got, err := ParseRef("8:" + hash); err != nil || got != want {
+		t.Errorf("ParseRef(8:%s) = %v, %v; want %v", hash, got, err, want)
+	}
+	if got := want.String(); got != "8:"+hash {
+		t.Errorf("Ref.String() = %q, want 8:%s", got, hash)
+	}
+	for _, s := range []string{"8", "08:" + hash, "+8:" + hash, "-1:" + hash, "8:" + strings.ToUpper(hash), "8:" + hash[2:], ":" + hash} {
+		if _, err := ParseRef(s); err == nil {
+			t.Errorf("ParseRef(%q) succeeded", s)
+		}
 	}
 }

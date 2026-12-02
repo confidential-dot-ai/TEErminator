@@ -180,6 +180,21 @@ type Remote struct {
 	// TrustOperatorKeys holds the PEM ECDSA public keys TrustOperator accepts
 	// signatures from, one PUBLIC KEY block per entry.
 	TrustOperatorKeys []string `json:"trust_operator_keys,omitempty"`
+	// PolicyPin pins a C8s cluster as "<cluster>:<64 hex>": its name and the
+	// digest of the policy key set its genesis names. The client verifies the
+	// cluster's policy log under it and takes the node images, the RTMR[3]
+	// origin, the routes, the allowlist and the mesh CA from that log, so it
+	// excludes every pin those replace.
+	PolicyPin string `json:"policy_pin,omitempty"`
+	// LogFloor is the "<seq>:<64 hex>" of a policy log entry the node's
+	// position must reach and the log must hold. It seeds the floor kept per
+	// PolicyPin outside the config, which each passing verdict raises.
+	// Requires PolicyPin.
+	LogFloor string `json:"log_floor,omitempty"`
+	// AllowUnprovenPosition accepts a node without a runtime register (SEV-SNP)
+	// at the position the Trust Authority stamped into its leaf, which no
+	// register proves. Requires PolicyPin.
+	AllowUnprovenPosition bool `json:"allow_unproven_position,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.
@@ -270,6 +285,17 @@ func Path() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "teerminator", "config.json"), nil
+}
+
+// StateDir returns the directory of the state TEErminator keeps outside the
+// config, such as each policy pin's log floor. A change there restarts no
+// tunnel and invalidates no cached verdict.
+func StateDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "teerminator", "state"), nil
 }
 
 func Load() (*Config, error) {

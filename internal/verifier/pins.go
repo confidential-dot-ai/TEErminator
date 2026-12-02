@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/policylog"
 	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
 	"github.com/confidential-dot-ai/attestation-go/refvalues"
@@ -65,7 +66,19 @@ func (p platformPins) imagePinned() bool {
 //     rtmrs 3= — is named once and requires an image manifest.
 //   - The policy history is judged by pinned_policies or trust_operator, not
 //     both, and either needs the seed the history replays from.
+//   - A policy pin replaces every pin the policy log yields, so none of them
+//     may sit beside it, and the log floor and the unproven-position opt-in
+//     need it.
 func ValidatePinCombination(r config.Remote) error {
+	if r.PolicyPin != "" {
+		if err := validatePolicyPin(r); err != nil {
+			return err
+		}
+		return validateLeafPins(r)
+	}
+	if r.LogFloor != "" || r.AllowUnprovenPosition {
+		return errors.New("--log-floor and --allow-unproven-position require --policy-pin: both are about the position a policy log proves")
+	}
 	if r.ImageManifestPath != "" && len(r.Measurements) > 0 {
 		return errors.New("--measurements and --image-manifest are mutually exclusive: the manifest pins MRTD, RTMR[1] and RTMR[2] exactly against this one build, so a separate launch-digest allowlist could only admit an image it does not describe")
 	}
@@ -141,10 +154,55 @@ func ValidatePinCombination(r config.Remote) error {
 			return err
 		}
 	}
+	return validateLeafPins(r)
+}
+
+// validateLeafPins checks the pins on what the Trust Authority stamps into
+// the mesh leaf, which hold with or without a policy pin.
+func validateLeafPins(r config.Remote) error {
 	if r.SandboxID != "" && !sandboxIDPattern.MatchString(r.SandboxID) {
 		return fmt.Errorf("--sandbox-id %q must match %s", r.SandboxID, sandboxIDPattern)
 	}
 	return validateComponentSetPins(r.ComponentSets)
+}
+
+// validatePolicyPin checks a policy pin, its log floor, and that no pin the
+// policy log yields sits beside it: the client takes those from the log
+// alone and never falls back to them.
+func validatePolicyPin(r config.Remote) error {
+	if _, err := policylog.ParsePin(r.PolicyPin); err != nil {
+		return fmt.Errorf("--policy-pin: %w", err)
+	}
+	if r.LogFloor != "" {
+		if _, err := policylog.ParseRef(r.LogFloor); err != nil {
+			return fmt.Errorf("--log-floor: %w", err)
+		}
+	}
+	replaced := []struct {
+		flag  string
+		isSet bool
+	}{
+		{"--measurements", len(r.Measurements) > 0},
+		{"--image-manifest", r.ImageManifestPath != ""},
+		{"--expected-rtmr3", r.ExpectedRTMR3 != ""},
+		{"--operator-pkey", r.OperatorPubkeyPath != ""},
+		{"--rtmr", len(r.RTMRs) > 0},
+		{"--init-data", r.InitDataDigest != ""},
+		{"--allowlist", r.AllowlistPath != ""},
+		{"--route-digest", len(r.RouteDigests) > 0},
+		{"--route-operator-key", len(r.RouteOperatorKeys) > 0},
+		{"--routes-floor", r.RouteFloor != ""},
+		{"--pin-policy", len(r.PinnedPolicies) > 0},
+		{"--sigstore-trusted-root", r.SigstoreTrustedRoot != ""},
+		{"--trust-operator", r.TrustOperator},
+		{"--trust-operator-key", len(r.TrustOperatorKeys) > 0},
+	}
+	for _, pin := range replaced {
+		if pin.isSet {
+			return fmt.Errorf("%s cannot be combined with --policy-pin: the client takes what it pins from the policy log, and never falls back to it", pin.flag)
+		}
+	}
+	return nil
 }
 
 // sandboxIDPattern is c8s's sandbox ID grammar (pkg/armtls ValidateSandboxID).
@@ -224,6 +282,9 @@ func RequireAttestLBForPins(r config.Remote) error {
 		{"--sigstore-trusted-root", r.SigstoreTrustedRoot != ""},
 		{"--trust-operator", r.TrustOperator},
 		{"--trust-operator-key", len(r.TrustOperatorKeys) > 0},
+		{"--policy-pin", r.PolicyPin != ""},
+		{"--log-floor", r.LogFloor != ""},
+		{"--allow-unproven-position", r.AllowUnprovenPosition},
 	}
 	for _, pin := range pins {
 		if pin.isSet {

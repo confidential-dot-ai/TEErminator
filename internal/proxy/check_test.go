@@ -174,3 +174,22 @@ func TestVerdictResultComponentSet(t *testing.T) {
 		})
 	}
 }
+
+func TestVerdictResultNamesThePolicyLogPosition(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		proven bool
+		want   string
+	}{
+		{name: "proven", proven: true, want: "position 8:ab (proven by RTMR[3])"},
+		{name: "unproven", want: "position 8:ab (vouched for by the Trust Authority, not a register)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := &verifier.SessionVerdict{Cluster: "lane", LogHead: "9:cd", Position: "8:ab", PositionProven: tc.proven, NodeImage: "worker"}
+			got := verdictResult(v, "127.0.0.1:8080").Detail
+			if !strings.Contains(got, "cluster lane, policy log head 9:cd, node image worker at "+tc.want) {
+				t.Errorf("verdictResult(%s).Detail = %q, want the cluster, head and %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}

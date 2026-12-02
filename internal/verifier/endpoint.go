@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/policylog"
 	"github.com/confidential-dot-ai/TEErminator/internal/routes"
 	"github.com/confidential-dot-ai/attestation-go/attestation/tdx"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
@@ -174,6 +175,17 @@ type SessionVerdict struct {
 	// Warning is a policy gap in an otherwise passing verdict — the MRTD-only
 	// note for specific-cluster TDX remotes without an image pin.
 	Warning string
+	// Cluster, LogHead and Position are set on a policy-pinned remote: the
+	// cluster the verified policy log names, its last verified entry, and
+	// the newest policy entry the node adopted, each "<seq>:<hash>".
+	Cluster  string
+	LogHead  string
+	Position string
+	// PositionProven reports that the node's RTMR[3] proves Position. When
+	// false, the Trust Authority's head stamp alone vouches for it.
+	PositionProven bool
+	// NodeImage names the image of the log's nodes document the node runs.
+	NodeImage string
 }
 
 // demote marks the verdict partial and names the claim it does not prove.
@@ -234,6 +246,8 @@ type EndpointAttester struct {
 	// signed caches the policy documents verified under the remote's
 	// trust_operator_keys.
 	signed signedPolicies
+	// policy verifies the remote from its policy pin; nil without one.
+	policy *policyPin
 }
 
 // NewEndpointAttester builds an endpoint attester.
@@ -260,6 +274,9 @@ func NewEndpointAttester(baseURL string, client *http.Client, remote config.Remo
 		pinnedCAs:   pinnedCAs,
 		webPKIRoots: webPKIRoots,
 	}
+	if e.policy, err = newPolicyPin(remote); err != nil {
+		return nil, fmt.Errorf("attest-lb: %w", err)
+	}
 	if remote.RouteFloor != "" {
 		revision, digest, err := ParseRouteFloor(remote.RouteFloor)
 		if err != nil {
@@ -280,7 +297,10 @@ const attestDeadline = 60 * time.Second
 // leaf capture, bundle shape (version, nonce echo), served chain parsing and
 // committed-CA selection, identity-proof field equality, hardware evidence over
 // the recomputed transcript, proof of possession, mesh-leaf chain, serving-leaf
-// trust, measurement policy, workload policy, policy history, route check. With operator keys
+// trust, measurement policy, workload policy, policy history, route check. A
+// policy-pinned remote fetches and verifies its policy log first, and the log
+// checks replace the measurement policy, policy history and route check; a
+// node behind the stamped head gets one more attestation. With operator keys
 // the route publication is fetched alongside the handshake and checked last;
 // a revision below the floor, or a digest no re-fetch reconciles, gets one
 // more attestation on new connections.
@@ -288,10 +308,11 @@ func (e *EndpointAttester) Attest(ctx context.Context) (*SessionVerdict, error) 
 	ctx, cancel := context.WithTimeout(ctx, attestDeadline)
 	defer cancel()
 	v, err := e.attest(ctx)
-	if errors.Is(err, routes.ErrRollback) || errors.Is(err, errRouteMismatch) {
-		// A revision below the floor, or a handshake and publication that
-		// disagree, most likely means a replica that has not applied the
-		// newest manifest yet. New connections may reach one that has.
+	if errors.Is(err, routes.ErrRollback) || errors.Is(err, errRouteMismatch) || policylog.CodeOf(err) == policylog.CodeNodeStale {
+		// A revision below the floor, a handshake and publication that
+		// disagree, or a node behind the stamped head most likely means a
+		// replica that has not applied the newest manifest or policy entry
+		// yet. New connections may reach one that has.
 		e.client.CloseIdleConnections()
 		first := err
 		if v, err = e.attest(ctx); err != nil {
@@ -318,6 +339,12 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	history, err := loadHistoryPolicy(e.remote)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: configuration error: %w", err)
+	}
+	var policyLog *policylog.Log
+	if e.policy != nil {
+		if policyLog, err = e.policy.fetchLog(ctx, e.client, e.attestURL); err != nil {
+			return nil, fmt.Errorf("attest-lb: policy log: %w", err)
+		}
 	}
 	var published <-chan publication
 	if len(routeKeys) > 0 {
@@ -429,7 +456,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	reportData := attestLBReportData(bundle.FrontDoorMode, nonce, servingLeaf.Raw, meshLeaf.Raw, committedCA.Raw, routeDigest[:])
 	res, err := verifyEvidence(bundle, reportData[:], pins)
 	if err != nil {
-		return nil, err
+		return nil, e.evidenceInvalid(err)
 	}
 	measurement := res.Claims.LaunchDigest
 	// The platform the policies dispatch on is the VERIFIED result's tag — the
@@ -442,13 +469,13 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 
 	// (f) Proof of possession: the mesh leaf key signs SHA-384(report_data).
 	if err := verifyIdentityProof(meshLeaf, reportData[:], bundle.IdentityProof.Signature); err != nil {
-		return nil, fmt.Errorf("attest-lb: %w", err)
+		return nil, fmt.Errorf("attest-lb: %w", e.evidenceInvalid(err))
 	}
 
 	// (g) The committed mesh identity must chain to the committed mesh CA.
 	now := time.Now()
 	if err := verifyDirectChain(meshLeaf, committedCA, now); err != nil {
-		return nil, fmt.Errorf("attest-lb: mesh leaf: %w", err)
+		return nil, fmt.Errorf("attest-lb: mesh leaf: %w", e.evidenceInvalid(err))
 	}
 
 	// (h) The serving-certificate trust rule depends on the front-door mode.
@@ -457,7 +484,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	switch bundle.FrontDoorMode {
 	case frontDoorModeTA:
 		if err := verifyDirectChain(servingLeaf, committedCA, now); err != nil {
-			return nil, fmt.Errorf("attest-lb: serving leaf: %w", err)
+			return nil, fmt.Errorf("attest-lb: serving leaf: %w", e.evidenceInvalid(err))
 		}
 	case frontDoorModeACME:
 		serverName := e.remote.ServerName
@@ -465,7 +492,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 			serverName = e.attestURL.Hostname()
 		}
 		if err := verifyWebPKIChain(servingLeaf, resp.TLS.PeerCertificates[1:], serverName, e.webPKIRoots, now); err != nil {
-			return nil, fmt.Errorf("attest-lb: ACME serving leaf: %w", err)
+			return nil, fmt.Errorf("attest-lb: ACME serving leaf: %w", e.evidenceInvalid(err))
 		}
 	default:
 		return nil, fmt.Errorf("attest-lb: front_door_mode %q has no serving-leaf trust rule", bundle.FrontDoorMode)
@@ -478,7 +505,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	// not consulted at all — the launch digest is compared byte-exactly against
 	// the manifest's MRTD in pins.enforce, alongside the RTMR[1]/[2] registers
 	// of the same build tuple.
-	if pins.image == nil {
+	// A policy-pinned remote takes its node images from the log instead.
+	if pins.image == nil && policyLog == nil {
 		if err := checkMeasurement(measurement, e.remote.Measurements); err != nil {
 			return nil, err
 		}
@@ -497,7 +525,11 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	// (i') Platform-complete pins: TDX runtime registers and the SNP TCB floor
 	// are enforced on the verified claims, fail closed — including any pin set
 	// against evidence from a platform it cannot apply to.
-	if err := pins.enforce(platform, res, v, bundle.MeasuredPolicies); err != nil {
+	legacyJournal := bundle.MeasuredPolicies
+	if policyLog != nil {
+		legacyJournal = nil // checkPolicyLog replays it from the log's images
+	}
+	if err := pins.enforce(platform, res, v, legacyJournal); err != nil {
 		return nil, fmt.Errorf("attest-lb: %w", err)
 	}
 
@@ -532,6 +564,17 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		}
 		v.WorkloadName = stamp.Name
 		v.AllowlistVersion = stamp.AllowlistVersion
+	}
+
+	if policyLog != nil {
+		evidence := pinnedEvidence{
+			res: res, platform: platform, meshLeaf: meshLeaf, committedCA: committedCA,
+			measured: bundle.MeasuredPolicies, routeDigest: routeDigest,
+		}
+		if err := e.checkPolicyLog(ctx, policyLog, evidence, v); err != nil {
+			return nil, fmt.Errorf("attest-lb: %w", err)
+		}
+		return v, nil
 	}
 
 	// An operator CA pin upgrades the derived-CA verdict to specific-cluster

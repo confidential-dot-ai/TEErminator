@@ -176,6 +176,14 @@ func verdictResult(v *verifier.SessionVerdict, local string) CheckResult {
 		detail += fmt.Sprintf(", revision %d", v.RouteRevision)
 	}
 	detail += ")"
+	if v.Cluster != "" {
+		detail += fmt.Sprintf(", cluster %s, policy log head %s, node image %s at position %s", v.Cluster, v.LogHead, v.NodeImage, v.Position)
+		if v.PositionProven {
+			detail += " (proven by RTMR[3])"
+		} else {
+			detail += " (vouched for by the Trust Authority, not a register)"
+		}
+	}
 	status := config.StatusVerified
 	if v.Partial {
 		status = config.StatusPartial

@@ -15,7 +15,7 @@ var pinKeys = []string{
 	"expected_rtmr3", "min_tcb", "tdx_tcb_status", "route_digests", "route_operator_keys",
 	"route_floor", "operator_pubkey_path", "rtmrs", "init_data_digest", "sandbox_id",
 	"component_set", "pinned_policies", "sigstore_trusted_root", "trust_operator",
-	"trust_operator_keys", "static_allowlist",
+	"trust_operator_keys", "policy_pin", "log_floor", "allow_unproven_position", "static_allowlist",
 }
 
 type remoteList struct {
