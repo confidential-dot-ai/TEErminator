@@ -27,10 +27,6 @@ type storedFloor struct {
 	Floor string `json:"floor"`
 }
 
-// maxFloorWrites bounds the attempts to raise a floor that other processes
-// keep raising.
-const maxFloorWrites = 5
-
 func (s floorStore) path(pin policylog.Pin) string {
 	sum := sha256.Sum256([]byte(pin.String()))
 	return filepath.Join(s.dir, hex.EncodeToString(sum[:])+".json")
@@ -67,35 +63,49 @@ func (s floorStore) load(pin policylog.Pin) (policylog.Ref, bool, error) {
 }
 
 // raise stores position as pin's floor unless the stored floor is at or past
-// it. It writes a temporary file and renames it over the floor, so a reader
-// sees one floor or the other. Two writers can still race, so it reads the
-// floor back and writes again while the floor is below position.
+// it. A lock file serialises raises across processes, so a lower position
+// never replaces a higher one; the rename lets readers that take no lock see
+// one floor or the other.
 func (s floorStore) raise(pin policylog.Pin, position policylog.Ref) error {
 	data, err := json.Marshal(storedFloor{Pin: pin.String(), Floor: position.String()})
 	if err != nil {
 		return err
 	}
-	for writes := 0; ; writes++ {
-		stored, ok, err := s.load(pin)
-		if err != nil {
-			return err
-		}
-		if ok && stored.Seq >= position.Seq {
-			return nil
-		}
-		if writes == maxFloorWrites {
-			return fmt.Errorf("store the log floor: %s keeps changing", s.path(pin))
-		}
-		if err := s.write(pin, data); err != nil {
-			return fmt.Errorf("store the log floor: %w", err)
-		}
+	unlock, err := s.lock(pin)
+	if err != nil {
+		return fmt.Errorf("lock the log floor: %w", err)
 	}
+	defer unlock()
+	stored, ok, err := s.load(pin)
+	if err != nil {
+		return err
+	}
+	if ok && stored.Seq >= position.Seq {
+		return nil
+	}
+	if err := s.write(pin, data); err != nil {
+		return fmt.Errorf("store the log floor: %w", err)
+	}
+	return nil
+}
+
+// lock takes pin's floor lock, blocking while another raise holds it.
+func (s floorStore) lock(pin policylog.Pin) (unlock func(), err error) {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(s.path(pin)+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockExclusive(f); err != nil {
+		_ = f.Close() // the lock error is the one to report
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil // closing releases the lock
 }
 
 func (s floorStore) write(pin policylog.Pin, data []byte) error {
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
 	tmp, err := os.CreateTemp(s.dir, ".floor-*")
 	if err != nil {
 		return err

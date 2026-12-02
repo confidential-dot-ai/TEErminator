@@ -795,6 +795,43 @@ func TestFloorStoreOnlyRaises(t *testing.T) {
 	}
 }
 
+// TestFloorStoreRaiseHoldsTheLock checks that a raise reads the floor only
+// once it holds the lock, so a higher floor written meanwhile is kept.
+func TestFloorStoreRaiseHoldsTheLock(t *testing.T) {
+	store := floorStore{dir: t.TempDir()}
+	pin := policylog.Pin{Cluster: "lane"}
+	at := func(seq uint64) policylog.Ref { return policylog.Ref{Seq: seq, Hash: sha256.Sum256([]byte{byte(seq)})} }
+	if err := store.raise(pin, at(5)); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := store.lock(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.raise(pin, at(6)) }()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("raise() = %v while another writer holds the lock, want it to wait", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	data, err := json.Marshal(storedFloor{Pin: pin.String(), Floor: at(8).String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.write(pin, data); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatalf("raise() = %v", err)
+	}
+	if got, _, err := store.load(pin); err != nil || got != at(8) {
+		t.Errorf("load() = %v, %v; want %v kept", got, err, at(8))
+	}
+}
+
 func TestValidatePinCombinationWithAPolicyPin(t *testing.T) {
 	pin := "lane:" + strings.Repeat("ab", 32)
 	floor := "3:" + strings.Repeat("cd", 32)
