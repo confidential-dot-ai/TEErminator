@@ -1,4 +1,7 @@
-package routes
+// Package strictjson rejects JSON that encoding/json would accept but read
+// differently from another parser: duplicate object keys, unpaired surrogate
+// escapes, invalid UTF-8 and trailing documents.
+package strictjson
 
 import (
 	"bytes"
@@ -10,14 +13,15 @@ import (
 	"unicode/utf8"
 )
 
-// maxDepth is encoding/json's nesting limit.
-const maxDepth = 10000
+// MaxDepth is the deepest nesting Validate accepts: encoding/json's limit.
+const MaxDepth = 10000
 
-// validateJSON returns an error unless data is exactly one UTF-8 JSON
-// document with no duplicate object keys and no unpaired surrogate escapes.
-// encoding/json would keep the last duplicate and map unpaired surrogates to
-// U+FFFD, so two parsers could read different manifests from the same bytes.
-func validateJSON(data []byte) error {
+// Validate returns an error unless data is exactly one UTF-8 JSON document
+// with no duplicate object keys and no unpaired surrogate escapes. Run it
+// before encoding/json, which keeps the last duplicate and maps unpaired
+// surrogates to U+FFFD, so two parsers could read different documents from
+// the same bytes.
+func Validate(data []byte) error {
 	if !utf8.Valid(data) {
 		return errors.New("JSON must be UTF-8")
 	}
@@ -36,8 +40,8 @@ func validateJSON(data []byte) error {
 		if !ok {
 			return nil
 		}
-		if depth >= maxDepth {
-			return fmt.Errorf("JSON exceeds nesting depth %d", maxDepth)
+		if depth >= MaxDepth {
+			return fmt.Errorf("JSON exceeds nesting depth %d", MaxDepth)
 		}
 		switch d {
 		case '{':

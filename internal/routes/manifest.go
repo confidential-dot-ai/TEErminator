@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/confidential-dot-ai/TEErminator/internal/strictjson"
 )
 
 // manifestSchema identifies the manifest format.
@@ -66,7 +68,7 @@ func parseManifest(manifest []byte) (*Manifest, error) {
 }
 
 func parse(data []byte) (*Manifest, error) {
-	if err := validateJSON(data); err != nil {
+	if err := strictjson.Validate(data); err != nil {
 		return nil, err
 	}
 	top, err := members(data, "manifest", []string{"schema", "revision", "notBefore", "maxAgeSeconds", "hosts"}, nil)

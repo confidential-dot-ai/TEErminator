@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/confidential-dot-ai/TEErminator/internal/strictjson"
 )
 
 // Envelope is the wire form of a signed manifest:
@@ -31,7 +33,7 @@ type Envelope struct {
 // and token, no duplicate keys, and manifest in canonical standard padded
 // base64, so one envelope has one encoding.
 func ParseEnvelope(data []byte) (Envelope, error) {
-	if err := validateJSON(data); err != nil {
+	if err := strictjson.Validate(data); err != nil {
 		return Envelope{}, fmt.Errorf("route envelope: %w", err)
 	}
 	obj, err := members(data, "route envelope", []string{"manifest", "token"}, nil)
@@ -123,7 +125,7 @@ func verifyToken(keys []*ecdsa.PublicKey, token string) (map[string]any, error) 
 	}
 	var header map[string]any
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
-	if err != nil || validateJSON(raw) != nil || json.Unmarshal(raw, &header) != nil {
+	if err != nil || strictjson.Validate(raw) != nil || json.Unmarshal(raw, &header) != nil {
 		return nil, errors.New("token header is malformed")
 	}
 	// No extension is supported, so a critical one must be refused.
@@ -166,7 +168,7 @@ func verifyToken(keys []*ecdsa.PublicKey, token string) (map[string]any, error) 
 	}
 	var claims map[string]any
 	raw, err = base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil || validateJSON(raw) != nil || json.Unmarshal(raw, &claims) != nil {
+	if err != nil || strictjson.Validate(raw) != nil || json.Unmarshal(raw, &claims) != nil {
 		return nil, errors.New("token claims are malformed")
 	}
 	return claims, nil
