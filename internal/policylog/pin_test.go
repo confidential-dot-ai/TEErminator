@@ -64,6 +64,26 @@ func TestParseKeys(t *testing.T) {
 			name:   "block headers",
 			bundle: strings.Replace(a, "-----\n", "-----\nProc-Type: 4,ENCRYPTED\n\n", 1),
 		},
+		{
+			name:   "malformed BEGIN line before a block",
+			bundle: "-----BEGIN junk\n" + a,
+		},
+		{
+			name:   "block of bad base64 before a block",
+			bundle: "-----BEGIN PUBLIC KEY-----\n!!!!\n-----END PUBLIC KEY-----\n" + a,
+		},
+		{
+			name:   "block without END before a block",
+			bundle: "-----BEGIN PUBLIC KEY-----\nAAAA\n" + a,
+		},
+		{
+			name:   "END of another type before a block",
+			bundle: strings.Replace(a, "-----END PUBLIC KEY-----", "-----END OTHER KEY-----", 1) + b,
+		},
+		{
+			name:   "text after the END dashes before a block",
+			bundle: strings.Replace(a, "-----END PUBLIC KEY-----", "-----END PUBLIC KEY-----junk", 1) + b,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			keys, err := ParseKeys([]byte(tc.bundle))
@@ -143,6 +163,23 @@ func TestParseRef(t *testing.T) {
 	for _, s := range []string{"8", "08:" + hash, "+8:" + hash, "-1:" + hash, "8:" + strings.ToUpper(hash), "8:" + hash[2:], ":" + hash} {
 		if _, err := ParseRef(s); err == nil {
 			t.Errorf("ParseRef(%q) succeeded", s)
+		}
+	}
+}
+
+func TestParseCAKey(t *testing.T) {
+	ca := publicPEM(t, elliptic.P384())
+	if _, err := ParseCAKey([]byte(ca)); err != nil {
+		t.Fatalf("ParseCAKey(%q) = %v", ca, err)
+	}
+	for _, data := range []string{
+		"mesh CA\n" + ca,
+		ca + "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+		"-----BEGIN junk\n" + ca,
+		ca + ca,
+	} {
+		if _, err := ParseCAKey([]byte(data)); err == nil {
+			t.Errorf("ParseCAKey(%q) succeeded", data)
 		}
 	}
 }

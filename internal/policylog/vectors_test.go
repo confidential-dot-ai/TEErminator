@@ -5,11 +5,9 @@ import (
 	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"os"
 	"slices"
 	"testing"
@@ -280,17 +278,9 @@ func TestVectorPinAndLog(t *testing.T) {
 	if l.Cluster != v.Cluster {
 		t.Errorf("verified cluster = %q, want %q", l.Cluster, v.Cluster)
 	}
-	block, _ := pem.Decode([]byte(v.CAKeyPEM))
-	if block == nil {
-		t.Fatal("ca_key_pem holds no PEM block")
-	}
-	ca, err := x509.ParsePKIXPublicKey(block.Bytes)
+	caKey, err := policylog.ParseCAKey([]byte(v.CAKeyPEM))
 	if err != nil {
-		t.Fatal(err)
-	}
-	caKey, ok := ca.(*ecdsa.PublicKey)
-	if !ok {
-		t.Fatalf("ca_key_pem is a %T, want an ECDSA key", ca)
+		t.Fatalf("ParseCAKey(ca_key_pem) = %v", err)
 	}
 	if err := l.CheckCA(caKey); err != nil {
 		t.Errorf("CheckCA(genesis CA key) = %v", err)

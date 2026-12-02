@@ -105,7 +105,9 @@ func ParseKeys(bundle []byte) ([]*ecdsa.PublicKey, error) {
 	return keys, nil
 }
 
-func parseCAKey(data []byte) (*ecdsa.PublicKey, error) {
+// ParseCAKey reads the mesh CA key of a genesis: one PEM PUBLIC KEY block of
+// an ECDSA key, with only whitespace around it.
+func ParseCAKey(data []byte) (*ecdsa.PublicKey, error) {
 	keys, err := parseBundle(data)
 	if err != nil {
 		return nil, fmt.Errorf("CA key: %w", err)
@@ -125,6 +127,10 @@ func parseBundle(data []byte) ([]*ecdsa.PublicKey, error) {
 		block, next := pem.Decode(rest)
 		if block == nil || block.Type != "PUBLIC KEY" || len(block.Headers) != 0 {
 			return nil, errors.New("not a PEM PUBLIC KEY block")
+		}
+		// pem.Decode skips a malformed block and returns the next one.
+		if bytes.Count(rest[:len(rest)-len(next)], []byte("-----BEGIN ")) != 1 {
+			return nil, errors.New("a malformed PEM block")
 		}
 		pub, err := x509.ParsePKIXPublicKey(block.Bytes)
 		if err != nil {

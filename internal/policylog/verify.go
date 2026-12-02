@@ -239,7 +239,8 @@ func (v *Verifier) genesis(b body, hash [sha256.Size]byte) error {
 	}
 	fields, err := object(b.payload,
 		[]string{"endpoints", "members", "operator_keys", "ca_key", "accepted"},
-		// evidence is for replicas, which verify it before they start.
+		// evidence is for a policy key holder to verify before its first
+		// signature; a client does not read it.
 		[]string{"policy_keys", "evidence"})
 	if err != nil {
 		return fail(CodeLogInvalid, "genesis: %v", err)
@@ -266,7 +267,7 @@ func (v *Verifier) genesis(b body, hash [sha256.Size]byte) error {
 	if err != nil {
 		return fail(CodeLogInvalid, "genesis CA key: %v", err)
 	}
-	if v.log.CAKey, err = parseCAKey([]byte(caPEM)); err != nil {
+	if v.log.CAKey, err = ParseCAKey([]byte(caPEM)); err != nil {
 		return fail(CodeLogInvalid, "genesis: %v", err)
 	}
 	builds, err := parseBuilds(fields["accepted"])
