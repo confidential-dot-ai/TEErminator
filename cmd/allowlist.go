@@ -81,6 +81,9 @@ attestation check still applies.
 				return fmt.Errorf("no remote found for %q; add it first with `remote add` or check `remote ls`", args[0])
 			}
 
+			if pin && r.PolicyPin != "" {
+				return fmt.Errorf("--pin cannot pin an allowlist on %s: its --policy-pin takes the allowlist from the cluster's policy log", r.Local)
+			}
 			// Decided before any network round trip: an operator who cannot
 			// write the result should not have to attest to find that out.
 			out, err := resolveOutputPath(output, r, force)
