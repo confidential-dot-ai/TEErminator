@@ -270,6 +270,19 @@ func ParseCertificates(data []byte) ([]*x509.Certificate, error) {
 	return certs, nil
 }
 
+// Certificate parses the entry's PEM, which must hold exactly one
+// certificate: the one `certs add` displayed and fingerprinted.
+func (c Cert) Certificate() (*x509.Certificate, error) {
+	certs, err := ParseCertificates([]byte(c.PEM))
+	if err != nil {
+		return nil, err
+	}
+	if len(certs) != 1 {
+		return nil, fmt.Errorf("holds %d certificates", len(certs))
+	}
+	return certs[0], nil
+}
+
 // ShortFingerprint abbreviates a fingerprint for display.
 func ShortFingerprint(fp string) string {
 	if len(fp) > 16 {

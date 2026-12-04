@@ -230,6 +230,16 @@ func TestParseCertificates(t *testing.T) {
 	}
 }
 
+func TestCertCertificate(t *testing.T) {
+	a, b := caCertPEM(t, "a"), caCertPEM(t, "b")
+	if cert, err := (Cert{PEM: a}).Certificate(); err != nil || cert.Subject.CommonName != "a" {
+		t.Errorf("Cert{one certificate}.Certificate() = %v, want certificate a", err)
+	}
+	if _, err := (Cert{PEM: a + b}).Certificate(); err == nil {
+		t.Error("Cert{two certificates}.Certificate() = nil error, want error")
+	}
+}
+
 // mustAddCert stores a cert the way `certs add` does, computing the
 // fingerprint from the PEM, and returns the stored entry.
 func mustAddCert(t *testing.T, cfg *Config, commonName, pemData string) Cert {

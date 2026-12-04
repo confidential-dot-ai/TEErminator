@@ -242,10 +242,7 @@ func upstreamTLSConfig(target *url.URL, remote config.Remote, extraCAs []config.
 func parseExtraCAs(extraCAs []config.Cert) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for _, c := range extraCAs {
-		parsed, err := config.ParseCertificates([]byte(c.PEM))
-		if err == nil && len(parsed) != 1 {
-			err = fmt.Errorf("holds %d certificates", len(parsed))
-		}
+		cert, err := c.Certificate()
 		if err != nil {
 			name := fmt.Sprintf("%q", c.CommonName)
 			if c.Fingerprint != "" {
@@ -253,7 +250,7 @@ func parseExtraCAs(extraCAs []config.Cert) ([]*x509.Certificate, error) {
 			}
 			return nil, fmt.Errorf("trust store: stored CA %s: %w; run `certs rm` on it and `certs add` the file again", name, err)
 		}
-		certs = append(certs, parsed[0])
+		certs = append(certs, cert)
 	}
 	return certs, nil
 }
