@@ -2,7 +2,6 @@ package verifier
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,9 +34,9 @@ const (
 )
 
 // fetchLog reads the policy log at origin from its genesis and verifies it
-// under pin, page by page, until a page is empty or ends at the head it
-// names. The served head is a hint: the verified head is the last entry
-// verified. A 404 fails with log_unavailable.
+// under pin, page by page, until a page holds no entry. The head a page
+// names is a hint, and may lag the entries the router serves: the verified
+// head is the last entry verified. A 404 fails with log_unavailable.
 func fetchLog(ctx context.Context, client *http.Client, origin *url.URL, pin policylog.Pin, limits LogLimits) (*policylog.Log, error) {
 	if limits.PageBytes == 0 {
 		limits.PageBytes = DefaultLogPageBytes
@@ -55,21 +54,12 @@ func fetchLog(ctx context.Context, client *http.Client, origin *url.URL, pin pol
 		if total += int64(len(page)); total > limits.TotalBytes {
 			return nil, logUnavailable(fmt.Errorf("the log exceeds %d bytes", limits.TotalBytes))
 		}
+		from := v.Next()
 		if err := v.AddPage(page); err != nil {
 			return nil, err
 		}
-		// AddPage validated the page, so only the hint is read here.
-		var hint struct {
-			Head struct {
-				Seq uint64 `json:"seq"`
-			} `json:"head"`
-			Entries []json.RawMessage `json:"entries"`
-		}
-		if err := json.Unmarshal(page, &hint); err != nil {
-			return nil, &policylog.Error{Code: policylog.CodeLogInvalid, Err: err}
-		}
 		// INVARIANT: a page with entries moves Next, so the total bound ends the loop.
-		if len(hint.Entries) == 0 || v.Next()-1 >= hint.Head.Seq {
+		if v.Next() == from {
 			return v.Log()
 		}
 	}

@@ -18,7 +18,7 @@ import (
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
 )
 
-// vectorsPath is a verbatim copy of the C8s pkg/policylog vector file; copy
+// vectorsPath is a verbatim copy of the C8s pkg/cdschain vector file; copy
 // it again byte for byte whenever C8s regenerates it.
 const (
 	vectorsPath   = "testdata/policy_log_vectors.json"

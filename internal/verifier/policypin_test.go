@@ -43,6 +43,8 @@ type testLog struct {
 	policyKey *ecdsa.PrivateKey
 	entries   []testEntry
 	docs      policylog.Documents
+	// hint is the head every page names; default the log's head.
+	hint *policylog.Ref
 }
 
 type testEntry struct {
@@ -169,11 +171,12 @@ func (l *testLog) page(from int) []byte {
 		entries = append(entries, entry{Body: l.entries[i].body, Sig: l.entries[i].sig})
 	}
 	head := l.head()
+	if l.hint != nil {
+		head = *l.hint
+	}
 	return mustMarshal(l.t, map[string]any{
-		"v":       1,
-		"cluster": l.cluster,
-		"head":    map[string]any{"seq": head.Seq, "hash": hex.EncodeToString(head.Hash[:])},
 		"entries": entries,
+		"head":    map[string]any{"v": 1, "cluster": l.cluster, "seq": head.Seq, "hash": hex.EncodeToString(head.Hash[:])},
 	})
 }
 
@@ -593,12 +596,15 @@ func TestAttestLBPolicyPinRefetchesTheLogForANewerStamp(t *testing.T) {
 	stamp := c.log.secret()
 	var fetches atomic.Int32
 	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("from") == "0" {
+			fetches.Add(1)
+		}
 		// The first fetch sees the log without the stamped entry.
-		if fetches.Load() == 0 {
-			served.serve(&fetches)(w, r)
+		if fetches.Load() == 1 {
+			served.serve(nil)(w, r)
 			return
 		}
-		c.log.serve(&fetches)(w, r)
+		c.log.serve(nil)(w, r)
 	}
 	ts := c.fixture(t, leafOpts{stamp: &stamp}).newServer(t, bundleSpec{platform: "tdx", measuredPolicies: lines, log: handler})
 
@@ -608,6 +614,26 @@ func TestAttestLBPolicyPinRefetchesTheLogForANewerStamp(t *testing.T) {
 	}
 	if v.LogHead != stamp.String() || fetches.Load() != 2 {
 		t.Errorf("Attest() log head %s after %d fetches, want %s after 2", v.LogHead, fetches.Load(), stamp)
+	}
+}
+
+// TestFetchLogFollowsAStaleHeadHint serves pages whose head names an entry
+// of the first page: the client reads on until a page holds no entry.
+func TestFetchLogFollowsAStaleHeadHint(t *testing.T) {
+	c := newPinnedCluster(t, tdxNodes(t, "worker", launchDigestHex("a1")))
+	for range 40 {
+		c.log.secret()
+	}
+	c.log.hint = &c.policy
+	stubEvidence(t)
+	ts := newLBFixture(t, fixtureOpts{}).newServer(t, bundleSpec{log: c.log.serve(nil)})
+	ea := newLBAttester(t, ts, measuredRemote(), nil)
+	l, err := fetchLog(context.Background(), ea.client, ea.attestURL, c.log.pin(), LogLimits{})
+	if err != nil {
+		t.Fatalf("fetchLog(stale hint) = %v", err)
+	}
+	if l.Head != c.log.head() {
+		t.Errorf("fetchLog(stale hint) head = %s, want %s", l.Head, c.log.head())
 	}
 }
 
@@ -652,17 +678,25 @@ func TestAttestLBPolicyPinVectorLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each page starts where the one before it ends.
+	// Each page starts where the one before it ends, and a router answers
+	// past its head with null entries.
 	pages := map[string]string{}
 	from := 0
+	var head json.RawMessage
 	for _, page := range vectors.Pages {
 		pages[strconv.Itoa(from)] = page
-		var entries struct{ Entries []json.RawMessage }
-		if err := json.Unmarshal([]byte(page), &entries); err != nil {
+		var p struct {
+			Entries []json.RawMessage
+			Head    json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(page), &p); err != nil {
 			t.Fatal(err)
 		}
-		from += len(entries.Entries)
+		from += len(p.Entries)
+		head = p.Head
 	}
+	end := strconv.Itoa(from)
+	pages[end] = `{"entries":null,"head":` + string(head) + `}`
 	var fetched []string
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		from := r.URL.Query().Get("from")
@@ -682,22 +716,24 @@ func TestAttestLBPolicyPinVectorLog(t *testing.T) {
 	if got := policylog.CodeOf(err); got != policylog.CodeWrongCA {
 		t.Errorf("Attest() against the vector log = %v, want wrong_ca", err)
 	}
-	if strings.Join(fetched, ",") != "0,5" {
-		t.Errorf("fetched pages from %q, want 0,5", fetched)
+	if want := "0,5," + end; strings.Join(fetched, ",") != want {
+		t.Errorf("fetched pages from %q, want %s", fetched, want)
 	}
 }
 
 func TestFetchLogLimits(t *testing.T) {
 	c := newPinnedCluster(t, tdxNodes(t, "worker", launchDigestHex("a1")))
 	pageSize := int64(len(c.log.page(0)))
+	// The fetch ends with the empty page past the head.
+	total := pageSize + int64(len(c.log.page(len(c.log.entries))))
 	for _, tc := range []struct {
 		name   string
 		limits LogLimits
 		want   policylog.Code
 	}{
-		{name: "fits", limits: LogLimits{PageBytes: pageSize, TotalBytes: pageSize}},
+		{name: "fits", limits: LogLimits{PageBytes: pageSize, TotalBytes: total}},
 		{name: "page_over_the_page_limit", limits: LogLimits{PageBytes: pageSize - 1}, want: policylog.CodeLogInvalid},
-		{name: "log_over_the_total_limit", limits: LogLimits{TotalBytes: pageSize - 1}, want: policylog.CodeLogUnavailable},
+		{name: "log_over_the_total_limit", limits: LogLimits{TotalBytes: total - 1}, want: policylog.CodeLogUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			stubEvidence(t)
@@ -714,7 +750,7 @@ func TestFetchLogLimits(t *testing.T) {
 func TestFetchLogOfAnEmptyLog(t *testing.T) {
 	stubEvidence(t)
 	empty := func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"v":1,"cluster":"lane","head":{"seq":0,"hash":"` + strings.Repeat("0", 64) + `"},"entries":[]}`)) // the client sees a short body as a bad page
+		_, _ = w.Write([]byte(`{"entries":null,"head":{"v":1,"cluster":"lane","seq":0,"hash":"` + strings.Repeat("0", 64) + `"}}`)) // the client sees a short body as a bad page
 	}
 	ts := newLBFixture(t, fixtureOpts{}).newServer(t, bundleSpec{log: empty})
 	ea := newLBAttester(t, ts, measuredRemote(), nil)

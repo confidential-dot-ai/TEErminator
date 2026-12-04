@@ -113,23 +113,31 @@ func (v *Verifier) addPage(page []byte) error {
 	if err := strictjson.Validate(page); err != nil {
 		return fail(CodeLogInvalid, "log page: %v", err)
 	}
-	fields, err := object(page, []string{"v", "cluster", "head", "entries"}, nil)
+	fields, err := object(page, []string{"entries", "head"}, nil)
 	if err != nil {
 		return fail(CodeLogInvalid, "log page: %v", err)
 	}
-	if string(fields["v"]) != "1" {
-		return fail(CodeLogInvalid, "log page version %s, want 1", fields["v"])
-	}
-	if cluster, err := str(fields["cluster"]); err != nil || cluster != v.pin.Cluster {
-		return fail(CodeLogInvalid, "log page of cluster %s, not %q", fields["cluster"], v.pin.Cluster)
-	}
-	// The head is a hint: the verified head is the last entry verified.
-	if _, err := parseRef(fields["head"]); err != nil {
+	// The head is that of the whole log the router holds, a hint: the
+	// verified head is the last entry verified.
+	head, err := object(fields["head"], []string{"v", "cluster", "seq", "hash"}, nil)
+	if err != nil {
 		return fail(CodeLogInvalid, "log page head: %v", err)
 	}
+	if string(head["v"]) != "1" {
+		return fail(CodeLogInvalid, "log page head version %s, want 1", head["v"])
+	}
+	if cluster, err := str(head["cluster"]); err != nil || cluster != v.pin.Cluster {
+		return fail(CodeLogInvalid, "log page of cluster %s, not %q", head["cluster"], v.pin.Cluster)
+	}
+	if _, err := parseRef(head); err != nil {
+		return fail(CodeLogInvalid, "log page head: %v", err)
+	}
+	// A router answers a page past its head with "entries": null.
 	var entries []json.RawMessage
-	if err := json.Unmarshal(fields["entries"], &entries); err != nil || entries == nil {
-		return fail(CodeLogInvalid, "log page entries are not an array")
+	if string(fields["entries"]) != "null" {
+		if err := json.Unmarshal(fields["entries"], &entries); err != nil || entries == nil {
+			return fail(CodeLogInvalid, "log page entries are not an array")
+		}
 	}
 	for _, raw := range entries {
 		if err := v.add(raw); err != nil {
@@ -408,12 +416,10 @@ func parseBuilds(raw json.RawMessage) ([]Build, error) {
 	return builds, nil
 }
 
-func parseRef(raw json.RawMessage) (Ref, error) {
-	fields, err := object(raw, []string{"seq", "hash"}, nil)
-	if err != nil {
-		return Ref{}, err
-	}
+// parseRef reads the seq and hash members of fields.
+func parseRef(fields map[string]json.RawMessage) (Ref, error) {
 	var r Ref
+	var err error
 	if err := json.Unmarshal(fields["seq"], &r.Seq); err != nil {
 		return Ref{}, fmt.Errorf("seq: %w", err)
 	}

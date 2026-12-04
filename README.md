@@ -387,10 +387,11 @@ only trust input of the remote. To compute the pin from the policy public keys, 
 Each attestation then also does the following, in order, and fails closed with the
 code in parentheses:
 
-1. Fetches the log from its first entry, a page at a time, and verifies it under the
-   pin: linkage, the cluster name, and every policy entry's signature and manifest
-   (`log_unavailable` when the cluster serves no log, `log_invalid`, `no_policy_role`,
-   `wrong_pin`). A page is capped at 5 MiB and the log at 64 MiB.
+1. Fetches the log from its first entry, a page at a time until a page holds no entry,
+   and verifies it under the pin: linkage, the cluster name, and every policy entry's
+   signature and manifest (`log_unavailable` when the cluster serves no log,
+   `log_invalid`, `no_policy_role`, `wrong_pin`). The head a page names is a hint
+   only. A page is capped at 5 MiB and the log at 64 MiB.
 2. Verifies the evidence and the transcript as above (`evidence_invalid`).
 3. Requires the mesh CA key to be the one the log's genesis names (`wrong_ca`), and the
    router's mesh leaf to be valid for at most one minute from at most five minutes

@@ -7,8 +7,8 @@
 // The package reads only what a client needs: the envelope and linkage of
 // every entry, the signature and manifest of every policy entry, and the
 // payload members the manifest digests. Replicas check the rest. It is a port
-// of the C8s pkg/policylog package, held to it by the golden vectors in
-// testdata, which are a verbatim copy of the C8s file.
+// of the client side of the C8s pkg/cdschain package, held to it by the
+// golden vectors in testdata, which are a verbatim copy of the C8s file.
 package policylog
 
 import (
