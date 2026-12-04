@@ -189,6 +189,45 @@ func caCertPEM(t *testing.T, commonName string) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
+func TestParseCertificates(t *testing.T) {
+	a, b := caCertPEM(t, "a"), caCertPEM(t, "b")
+	block, _ := pem.Decode([]byte(a))
+	headered := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Headers: map[string]string{"Note": "x"}, Bytes: block.Bytes}))
+	key := "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"
+	malformed := "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+	for _, tc := range []struct {
+		name    string
+		data    string
+		want    int
+		wantErr string
+	}{
+		{"one", a, 1, ""},
+		{"bundle", a + b, 2, ""},
+		{"text around blocks", "subject=CN = a\n" + a + "\ntrailer\n" + b + "\n", 2, ""},
+		{"empty", "", 0, "no PEM certificate"},
+		{"text only", "not a certificate\n", 0, "no PEM certificate"},
+		{"headered block", headered, 0, "headers"},
+		{"headered block after a good one", a + headered, 0, "headers"},
+		{"private key", a + key, 0, "not a CERTIFICATE"},
+		{"malformed block before a good one", malformed + a, 0, "malformed"},
+		{"malformed block after a good one", a + malformed, 0, "malformed"},
+		{"unparseable certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", 0, "parsing certificate"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			certs, err := ParseCertificates([]byte(tc.data))
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ParseCertificates() = %d certificates, %v, want error containing %q", len(certs), err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || len(certs) != tc.want {
+				t.Fatalf("ParseCertificates() = %d certificates, %v, want %d", len(certs), err, tc.want)
+			}
+		})
+	}
+}
+
 // mustAddCert stores a cert the way `certs add` does, computing the
 // fingerprint from the PEM, and returns the stored entry.
 func mustAddCert(t *testing.T, cfg *Config, commonName, pemData string) Cert {
