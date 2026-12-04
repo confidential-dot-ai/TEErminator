@@ -211,6 +211,8 @@ func TestParseCertificates(t *testing.T) {
 		{"private key", a + key, 0, "not a CERTIFICATE"},
 		{"malformed block before a good one", malformed + a, 0, "malformed"},
 		{"malformed block after a good one", a + malformed, 0, "malformed"},
+		{"damaged BEGIN line before a good one", b[1:] + a, 0, "malformed"},
+		{"damaged BEGIN line after a good one", a + b[1:], 0, "malformed"},
 		{"unparseable certificate", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n", 0, "parsing certificate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
