@@ -229,6 +229,46 @@ func CertFingerprint(pemData []byte) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// ParseCertificates parses every PEM block in data as a certificate. Text
+// outside blocks is ignored, as pem.Decode does. A malformed block, a block
+// with headers or a block that is not a CERTIFICATE is an error rather than
+// skipped, so the result holds every certificate a TLS trust pool would take
+// from data. No certificate at all is an error.
+func ParseCertificates(data []byte) ([]*x509.Certificate, error) {
+	const begin = "-----BEGIN "
+	var certs []*x509.Certificate
+	rest := data
+	for {
+		block, next := pem.Decode(rest)
+		if block == nil {
+			if bytes.Contains(rest, []byte(begin)) {
+				return nil, errors.New("malformed PEM block")
+			}
+			break
+		}
+		// pem.Decode skips a malformed block and returns a later one.
+		if bytes.Count(rest[:len(rest)-len(next)], []byte(begin)) != 1 {
+			return nil, errors.New("malformed PEM block")
+		}
+		rest = next
+		if block.Type != "CERTIFICATE" {
+			return nil, fmt.Errorf("PEM block %q is not a CERTIFICATE", block.Type)
+		}
+		if len(block.Headers) > 0 {
+			return nil, errors.New("CERTIFICATE block has PEM headers")
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing certificate: %w", err)
+		}
+		certs = append(certs, cert)
+	}
+	if len(certs) == 0 {
+		return nil, errors.New("no PEM certificate found")
+	}
+	return certs, nil
+}
+
 // ShortFingerprint abbreviates a fingerprint for display.
 func ShortFingerprint(fp string) string {
 	if len(fp) > 16 {
