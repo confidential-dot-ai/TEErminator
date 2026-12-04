@@ -91,6 +91,9 @@ attestation check still applies.
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
 
+			if pin && r.TAImages != "" {
+				return fmt.Errorf("--pin does not apply to %s: --ta-images holds its stamp to the chain's allowlist", r.Local)
+			}
 			// --pin replaces the stored pin, so the old file must not reject
 			// the new document; every other check still applies.
 			check := *r

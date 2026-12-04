@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-)
 
-// componentSetVersionPattern is the MAJOR.MINOR.PATCH grammar of the mesh
-// leaf's component-set extension (C8s pkg/armtls/componentset.go).
-var componentSetVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/setversion"
+)
 
 var lowerHex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -18,8 +16,8 @@ var lowerHex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // the version alone.
 func ParseComponentSetPin(s string) (version string, digest []byte, err error) {
 	version, rest, hasDigest := strings.Cut(s, "@")
-	if !componentSetVersionPattern.MatchString(version) {
-		return "", nil, fmt.Errorf("--component-set %q: version %q is not MAJOR.MINOR.PATCH", s, version)
+	if err := setversion.Check(version); err != nil {
+		return "", nil, fmt.Errorf("--component-set %q: %w", s, err)
 	}
 	if !hasDigest {
 		return version, nil, nil

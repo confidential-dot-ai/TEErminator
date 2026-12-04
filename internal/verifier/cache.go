@@ -138,10 +138,10 @@ func (c *SessionCache) InvalidateVerdict(key string, expect *Expect) bool {
 
 // PinnedFileDigests returns the SHA-256 of every file a remote's pins name,
 // keyed by path: the allowlist, the image manifest, the operator public key,
-// the pinned policy documents, and for a release seed its statement, bundle
+// the ta_images file, the pinned policy documents, and for a release seed its statement, bundle
 // and Sigstore trusted root. The statement lists the seed's own digest.
 func PinnedFileDigests(r config.Remote) (map[string][]byte, error) {
-	paths := []string{r.AllowlistPath, r.ImageManifestPath, r.OperatorPubkeyPath, r.SigstoreTrustedRoot}
+	paths := []string{r.AllowlistPath, r.ImageManifestPath, r.OperatorPubkeyPath, r.SigstoreTrustedRoot, r.TAImages}
 	for _, p := range r.PinnedPolicies {
 		if strings.HasPrefix(p, "sha256:") {
 			continue
@@ -219,6 +219,7 @@ func RemoteKey(host string, r config.Remote, files map[string][]byte, pinnedCAs 
 	sorted('p', r.PinnedPolicies)
 	field('T', []byte(strconv.FormatBool(r.TrustOperator)))
 	sorted('o', r.TrustOperatorKeys)
+	sorted('O', r.OperatorKeys)
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		field('a', []byte(path))
 		field('h', files[path])

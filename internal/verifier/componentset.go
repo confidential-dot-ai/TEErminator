@@ -14,22 +14,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/setversion"
 )
 
 // oidComponentSet identifies the component-set extension:
 //
 //	1.3.6.1.4.1.66378.1.11 - component set extension
 var oidComponentSet = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 66378, 1, 11}
-
-// componentVersionPattern is the MAJOR.MINOR.PATCH grammar the extension
-// carries, each a decimal number without a leading zero.
-var componentVersionPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // ComponentSet names the component set the mesh leaf's pod runs on: the
 // release whose component entries admitted its c8s containers.
@@ -56,8 +52,8 @@ type componentSetASN1 struct {
 }
 
 func (c *ComponentSet) validate() error {
-	if !componentVersionPattern.MatchString(c.Version) {
-		return fmt.Errorf("component set version %q is not MAJOR.MINOR.PATCH", c.Version)
+	if err := setversion.Check(c.Version); err != nil {
+		return fmt.Errorf("component set %w", err)
 	}
 	if len(c.Digest) != sha256.Size {
 		return fmt.Errorf("component set digest must be %d bytes, got %d", sha256.Size, len(c.Digest))
@@ -176,12 +172,6 @@ func (d *PinnedAllowlist) componentSetMismatch(leaf *ComponentSet) error {
 	return nil
 }
 
-// documentSetVersionPattern is the key grammar of a document's component set
-// (C8s pkg/allowlist checkComponentVersion): canonical semver of major 0,
-// optionally with a pre-release, without the leading v.
-var documentSetVersionPattern = regexp.MustCompile(`^0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)` +
-	`(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$`)
-
 // deadlineLayout is the one spelling of a retirement deadline (C8s
 // pkg/allowlist Deadline).
 const deadlineLayout = "2006-01-02T15:04:05Z"
@@ -266,7 +256,8 @@ func (d *PinnedAllowlist) Resolves(name string, now time.Time) bool {
 		return true
 	}
 	for version, set := range d.Components {
-		if !documentSetVersionPattern.MatchString(version) || !set.inForce(now) {
+		// A key is a component-set version of major 0 (C8s pkg/allowlist).
+		if !strings.HasPrefix(version, "0.") || setversion.Check(version) != nil || !set.inForce(now) {
 			continue
 		}
 		if _, ok := set.names[name]; ok {
