@@ -397,16 +397,16 @@ code in parentheses:
    router's mesh leaf to be valid for at most one minute from at most five minutes
    ahead of this machine's clock (`leaf_invalid`). The leaf carries the log head its
    Trust Authority held when it issued it, in extension `1.3.6.1.4.1.66378.1.12`. That
-   head must be an entry of the log at or after its first policy entry, after one more
-   fetch of the log (`stamp_unknown`).
+   head must be an entry of the log at or after its first policy entry
+   (`stamp_unknown`).
 4. Matches the evidence against the node images of the log's `nodes` document at that
    head: launch digest, RTMR[1] and RTMR[2] on TDX, and the launch file the image
    embeds (`node_image_denied`). On TDX, RTMR[3] must replay from that launch file
    through the bundle's `measured_policies`, and every replayed line must be the event
    of a policy entry, in log order (`journal_empty`, `journal_unmapped`). The last one
    is the node's position. The image must also be in force at the position.
-5. Requires the position to reach the newest policy entry at the stamped head. On
-   failure it attests once more on new connections, then fails (`node_stale`).
+5. Requires the position to reach the newest policy entry at the stamped head
+   (`node_stale`).
 6. Requires the leaf's allowlist stamp to be the allowlist in force at the stamped
    head, and the attested route digest to be a route manifest in force from the
    position on (`state_mismatch`).
@@ -414,6 +414,11 @@ code in parentheses:
    (config key `log_floor`) sets a starting floor, and the log must hold that entry.
    TEErminator also keeps a floor per pin, in `teerminator/state/` next to the config
    file, and raises it to the position after each passing attestation.
+
+The router's copy of the log, and the node, can trail the Trust Authority by up to
+5 seconds. On `stamp_unknown` or `node_stale`, TEErminator waits 5 seconds, then
+attests once more on new connections, the log fetch included, and reports the code of
+that attempt.
 
 An SEV-SNP node has no runtime register to prove its position, and fails with
 `position_unproven`. `--allow-unproven-position` (config key

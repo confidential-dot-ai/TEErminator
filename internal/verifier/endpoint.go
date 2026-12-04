@@ -300,7 +300,8 @@ const attestDeadline = 60 * time.Second
 // trust, measurement policy, workload policy, policy history, route check. A
 // policy-pinned remote fetches and verifies its policy log first, and the log
 // checks replace the measurement policy, policy history and route check; a
-// node behind the stamped head gets one more attestation. With operator keys
+// head stamp the log does not hold, or a node behind it, gets one more
+// attestation, log fetch included, after a 5-second wait. With operator keys
 // the route publication is fetched alongside the handshake and checked last;
 // a revision below the floor, or a digest no re-fetch reconciles, gets one
 // more attestation on new connections.
@@ -308,18 +309,40 @@ func (e *EndpointAttester) Attest(ctx context.Context) (*SessionVerdict, error) 
 	ctx, cancel := context.WithTimeout(ctx, attestDeadline)
 	defer cancel()
 	v, err := e.attest(ctx)
-	if errors.Is(err, routes.ErrRollback) || errors.Is(err, errRouteMismatch) || policylog.CodeOf(err) == policylog.CodeNodeStale {
-		// A revision below the floor, a handshake and publication that
-		// disagree, or a node behind the stamped head most likely means a
-		// replica that has not applied the newest manifest or policy entry
-		// yet. New connections may reach one that has.
-		e.client.CloseIdleConnections()
-		first := err
-		if v, err = e.attest(ctx); err != nil {
-			return nil, fmt.Errorf("%w; after attesting again on new connections: %w", first, err)
+	code := policylog.CodeOf(err)
+	switch {
+	case errors.Is(err, routes.ErrRollback) || errors.Is(err, errRouteMismatch):
+		// A revision below the floor, or a handshake and publication that
+		// disagree, most likely means a replica that has not applied the
+		// newest manifest yet. New connections may reach one that has.
+	case e.policy != nil && (code == policylog.CodeStampUnknown || code == policylog.CodeNodeStale):
+		// The router's copy of the log, or the node, may trail the stamped
+		// head; both catch up within the retry delay.
+		if serr := sleep(ctx, e.policy.retryDelay); serr != nil {
+			return nil, fmt.Errorf("%w; before attesting again: %w", err, serr)
 		}
+	default:
+		return v, err
 	}
-	return v, err
+	e.client.CloseIdleConnections()
+	first := err
+	if v, err = e.attest(ctx); err != nil {
+		// The retry's error decides: its code is the one a caller reports.
+		return nil, fmt.Errorf("%v; after attesting again on new connections: %w", first, err)
+	}
+	return v, nil
+}
+
+// sleep waits for d, or returns the error of ctx.
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) {
@@ -571,7 +594,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 			res: res, platform: platform, meshLeaf: meshLeaf, committedCA: committedCA,
 			measured: bundle.MeasuredPolicies, routeDigest: routeDigest,
 		}
-		if err := e.checkPolicyLog(ctx, policyLog, evidence, v); err != nil {
+		if err := e.checkPolicyLog(policyLog, evidence, v); err != nil {
 			return nil, fmt.Errorf("attest-lb: %w", err)
 		}
 		return v, nil

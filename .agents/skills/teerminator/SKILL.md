@@ -232,9 +232,10 @@ certificate must be named by its public hostname, in the URL or with
 | `log_unavailable` | The cluster serves no policy log, or TEErminator could not read it | Check the URL and retry. A cluster without policy keys has no log: ask the user whether the pin is for this cluster. Do not replace the pin with other pins |
 | `log_invalid`, `no_policy_role`, `wrong_pin` | The log fails verification, or its genesis does not name the pinned policy keys | Report it. Do not change the pin unless the user gives a new one |
 | `evidence_invalid`, `wrong_ca` | The evidence or transcript fails, or the mesh CA is not the one the log's genesis names | Report it |
-| `leaf_invalid`, `stamp_unknown` | The front door's certificate is valid for too long, starts in the future, or names no policy log entry | Retry once, then report it. Check this machine's clock |
+| `leaf_invalid` | The front door's certificate is valid for too long, or starts in the future | Retry once, then report it. Check this machine's clock |
+| `stamp_unknown` | The front door's certificate names no policy log entry, after one retry 5 seconds later | Retry once, then report it |
 | `node_image_denied`, `journal_empty`, `journal_unmapped` | The node runs no image the log admits, or its RTMR[3] proves no position in the log | Report it |
-| `node_stale` | The node is behind the policy log entry its Trust Authority stamped, after one retry | Retry later. Report it if it lasts |
+| `node_stale` | The node is behind the policy log entry its Trust Authority stamped, after one retry 5 seconds later | Retry later. Report it if it lasts |
 | `state_mismatch` | The certificate's allowlist or the attested routes are not in force in the log | Report it |
 | `below_floor` | The node's position is older than `--log-floor` or the floor TEErminator kept | Report it. Do not lower or delete the floor |
 | `position_unproven` | An SEV-SNP node, and the remote does not pass `--allow-unproven-position` | Ask the user whether a Trust Authority-vouched position is acceptable |

@@ -45,7 +45,15 @@ type policyPin struct {
 	allowUnproven bool
 	floors        floorStore
 	limits        LogLimits
+	// retryDelay is how long Attest waits before it attests again when the
+	// head stamp names an entry the fetched log does not hold, or the node is
+	// behind the stamped head.
+	retryDelay time.Duration
 }
+
+// logRetryDelay is how far a router's copy of the log, and a node, may trail
+// the Trust Authority: each refreshes at most this often.
+const logRetryDelay = 5 * time.Second
 
 // newPolicyPin reads the policy pin of r, nil when r has none.
 func newPolicyPin(r config.Remote) (*policyPin, error) {
@@ -56,7 +64,7 @@ func newPolicyPin(r config.Remote) (*policyPin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("policy_pin: %w", err)
 	}
-	p := &policyPin{pin: pin, allowUnproven: r.AllowUnprovenPosition}
+	p := &policyPin{pin: pin, allowUnproven: r.AllowUnprovenPosition, retryDelay: logRetryDelay}
 	if r.LogFloor != "" {
 		seed, err := policylog.ParseRef(r.LogFloor)
 		if err != nil {
@@ -90,7 +98,7 @@ type pinnedEvidence struct {
 // position, freshness, the stamped and attested documents, and the floor.
 // It records the result on v and raises the stored floor last. Every refusal
 // carries a policylog code.
-func (e *EndpointAttester) checkPolicyLog(ctx context.Context, policyLog *policylog.Log, in pinnedEvidence, v *SessionVerdict) error {
+func (e *EndpointAttester) checkPolicyLog(policyLog *policylog.Log, in pinnedEvidence, v *SessionVerdict) error {
 	p := e.policy
 	key, _ := in.committedCA.PublicKey.(*ecdsa.PublicKey) // CheckCA refuses nil
 	if err := policyLog.CheckCA(key); err != nil {
@@ -103,18 +111,7 @@ func (e *EndpointAttester) checkPolicyLog(ctx context.Context, policyLog *policy
 	if err != nil {
 		return err
 	}
-	if !policyLog.Holds(stamp) {
-		// The router may have stamped an entry appended since the fetch.
-		if policyLog, err = p.fetchLog(ctx, e.client, e.attestURL); err != nil {
-			return err
-		}
-	}
 	if err := policyLog.CheckStamp(stamp); err != nil {
-		return err
-	}
-	proven := !isSNPPlatform(in.platform)
-	if !proven && !p.allowUnproven {
-		_, err := policyLog.UnprovenPosition(stamp, false)
 		return err
 	}
 	images, err := policyLog.NodeImages(stamp)
@@ -125,11 +122,12 @@ func (e *EndpointAttester) checkPolicyLog(ctx context.Context, policyLog *policy
 	if err != nil {
 		return err
 	}
+	proven := !isSNPPlatform(in.platform)
 	var position policylog.Ref
 	if proven {
 		position, err = policyLog.Position(lines)
 	} else {
-		position, err = policyLog.UnprovenPosition(stamp, true)
+		position, err = policyLog.UnprovenPosition(stamp, p.allowUnproven)
 	}
 	if err != nil {
 		return err

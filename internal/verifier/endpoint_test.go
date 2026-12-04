@@ -489,6 +489,9 @@ func newLBAttester(t *testing.T, ts *httptest.Server, remote config.Remote, pinn
 	if err != nil {
 		t.Fatal(err)
 	}
+	if ea.policy != nil {
+		ea.policy.retryDelay = time.Millisecond
+	}
 	return ea
 }
 

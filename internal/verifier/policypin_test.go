@@ -84,7 +84,14 @@ func mustMarshal(t *testing.T, v any) []byte {
 // newTestLog starts a log with a genesis naming caKey as the mesh CA.
 func newTestLog(t *testing.T, cluster string, caKey *ecdsa.PublicKey) *testLog {
 	t.Helper()
-	l := &testLog{t: t, cluster: cluster, operator: newKey(t, elliptic.P256()), policyKey: newKey(t, elliptic.P256())}
+	return newTestLogWithKey(t, cluster, caKey, newKey(t, elliptic.P256()))
+}
+
+// newTestLogWithKey starts a log whose genesis names caKey as the mesh CA
+// and policyKey as its one policy key.
+func newTestLogWithKey(t *testing.T, cluster string, caKey *ecdsa.PublicKey, policyKey *ecdsa.PrivateKey) *testLog {
+	t.Helper()
+	l := &testLog{t: t, cluster: cluster, operator: newKey(t, elliptic.P256()), policyKey: policyKey}
 	payload := mustMarshal(t, map[string]any{
 		"endpoints":     []string{"a:1"},
 		"members":       []string{publicKeyPEM(t, &newKey(t, elliptic.P256()).PublicKey)},
@@ -431,7 +438,8 @@ func TestAttestLBPolicyPinRefuses(t *testing.T) {
 				stamp := policylog.Ref{Seq: c.head.Seq + 1, Hash: c.head.Hash}
 				return pinnedRemote(c.log.pin()), leafOpts{stamp: &stamp}, nil, nil
 			},
-			want: policylog.CodeStampUnknown,
+			want:         policylog.CodeStampUnknown,
+			attestations: 2,
 		},
 		{
 			name: "stamp_before_the_first_policy_entry",
@@ -519,6 +527,17 @@ func TestAttestLBPolicyPinRefuses(t *testing.T) {
 			},
 			want: policylog.CodePositionUnproven,
 		},
+		{
+			// The image is matched first, as C8s does.
+			name:  "sev_snp_other_image_without_the_opt_in",
+			nodes: snpNodes(t),
+			setup: func(t *testing.T, c *pinnedCluster) (config.Remote, leafOpts, []string, *stubClaims) {
+				claims := snpClaims()
+				claims.launchDigest = launchDigestHex("other")
+				return pinnedRemote(c.log.pin()), leafOpts{}, []string{}, &claims
+			},
+			want: policylog.CodeNodeImageDenied,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateState(t)
@@ -586,7 +605,8 @@ func TestAttestLBPolicyPinAcceptsSEVSNPWhenOptedIn(t *testing.T) {
 }
 
 // TestAttestLBPolicyPinRefetchesTheLogForANewerStamp serves a log that
-// gains the stamped entry between the first fetch and the stamp check.
+// gains the stamped entry between the first fetch and the stamp check: the
+// client waits the retry delay, then attests again with the log fetched anew.
 func TestAttestLBPolicyPinRefetchesTheLogForANewerStamp(t *testing.T) {
 	isolateState(t)
 	c := newPinnedCluster(t, tdxNodes(t, "worker", launchDigestHex("a1")))
@@ -607,13 +627,59 @@ func TestAttestLBPolicyPinRefetchesTheLogForANewerStamp(t *testing.T) {
 		c.log.serve(nil)(w, r)
 	}
 	ts := c.fixture(t, leafOpts{stamp: &stamp}).newServer(t, bundleSpec{platform: "tdx", measuredPolicies: lines, log: handler})
+	ea := newLBAttester(t, ts, pinnedRemote(c.log.pin()), nil)
+	ea.policy.retryDelay = 100 * time.Millisecond
 
-	v, err := newLBAttester(t, ts, pinnedRemote(c.log.pin()), nil).Attest(context.Background())
+	start := time.Now()
+	v, err := ea.Attest(context.Background())
 	if err != nil {
 		t.Fatalf("Attest() = %v", err)
 	}
 	if v.LogHead != stamp.String() || fetches.Load() != 2 {
 		t.Errorf("Attest() log head %s after %d fetches, want %s after 2", v.LogHead, fetches.Load(), stamp)
+	}
+	if elapsed := time.Since(start); elapsed < ea.policy.retryDelay {
+		t.Errorf("Attest() took %s, want at least the retry delay %s", elapsed, ea.policy.retryDelay)
+	}
+}
+
+func TestNewEndpointAttesterPolicyPinRetryDelay(t *testing.T) {
+	pin := policylog.Pin{Cluster: "lane"}
+	ea, err := NewEndpointAttester("https://lb.example", &http.Client{}, pinnedRemote(pin), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A router refreshes its copy of the log, and a node reads it, every 5 s.
+	if got := ea.policy.retryDelay; got != 5*time.Second {
+		t.Errorf("NewEndpointAttester(policy pin) retry delay = %s, want 5s", got)
+	}
+}
+
+// TestAttestLBPolicyPinChecksTheCAOfARefetchedLog serves, on the second
+// fetch, another log under the same pin whose genesis names another mesh CA.
+func TestAttestLBPolicyPinChecksTheCAOfARefetchedLog(t *testing.T) {
+	isolateState(t)
+	c := newPinnedCluster(t, tdxNodes(t, "worker", launchDigestHex("a1")))
+	other := newTestLogWithKey(t, c.log.cluster, mintCA(t, "c8s Mesh CA").key.Public().(*ecdsa.PublicKey), c.log.policyKey)
+	lines := []string{other.event(other.allowlist(pinnedAllowlist)), other.event(other.routes(pinnedRouteManifest)), other.event(other.nodes(tdxNodes(t, "worker", launchDigestHex("a1"))))}
+	stamp := other.secret()
+	stubEvidenceClaims(t, tdxClaims(lines))
+	var fetches atomic.Int32
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("from") == "0" {
+			fetches.Add(1)
+		}
+		if fetches.Load() == 1 {
+			c.log.serve(nil)(w, r)
+			return
+		}
+		other.serve(nil)(w, r)
+	}
+	ts := c.fixture(t, leafOpts{stamp: &stamp}).newServer(t, bundleSpec{platform: "tdx", measuredPolicies: lines, log: handler})
+
+	_, err := newLBAttester(t, ts, pinnedRemote(c.log.pin()), nil).Attest(context.Background())
+	if got := policylog.CodeOf(err); got != policylog.CodeWrongCA || fetches.Load() != 2 {
+		t.Errorf("Attest() after %d log fetches = %v, want wrong_ca after 2", fetches.Load(), err)
 	}
 }
 
