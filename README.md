@@ -220,6 +220,43 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     matches only a node whose policy is the seed unchanged: a Trust Authority that adds
     tenant workloads or nodes to the seed serves a different document, which you pin as
     a file or digest.
+  - **Trust Authority images.** `--ta-images <file>` (config key `ta_images`) takes the
+    cluster pins from what the router publishes instead of from files. The file is a
+    measurements config of the Trust Authority images you accept, as
+    `c8s measurements derive` writes it from a release's `ta-guest` manifest. It
+    requires `--operator-keys <pem-bundle>` (config key `operator_keys`): the
+    chain's genesis must be signed by one of these keys. The images
+    say the cluster runs a genuine Trust Authority; the operator key is what makes it
+    your cluster, since anyone can run the public image under a genesis of their own.
+    - The attester reads the Trust Authority's chain from `/.well-known/c8s/log` (the
+      router serves it with route publication on) and verifies it from its genesis.
+      Later attestations apply only the new entries; a chain that does not extend the
+      kept head fails.
+    - It reads `/.well-known/c8s/ca-evidence`. The evidence must name that chain and a
+      head it holds, carry exactly one CA certificate, of the genesis CA key, and verify
+      against an accepted Trust Authority build whose launch digest, RTMR[1] and RTMR[2]
+      equal an image of the file.
+    - Freshness is judged from the evidence's `issued_at`, not from when it was read.
+      The Trust Authority publishes new evidence every 10 minutes. Evidence older than
+      20 minutes is read and verified again at the next attestation, and evidence
+      older than 30 minutes is refused.
+    - Both the Trust Authority's and the router's TDX quote are checked against Intel
+      collateral with the `--tdx-tcb-status` list, or `UpToDate` when it is not set, as
+      `c8s verify --tdx-tcb-status` does. `--min-tcb`, an SEV-SNP floor, is refused.
+    - The router is held to the chain. Its committed mesh CA must be the evidence's
+      certificate. That CA rests on a chain your operator key signed, so the verdict is
+      specific-cluster with no `certs add`; a CA pinned with `certs add` must still be
+      that certificate. The node must match an image of the chain's nodes entry, with
+      its RTMR[3] history replayed from that image's `launch_file_digest`. The route
+      digest must be the chain's routes manifest's.
+    - The accepted policies are always the Trust Authority's seed plus every allowlist
+      of the chain: every policy in the node's history must be one of them. The stamp
+      is held to the newest, the allowlist the cluster serves now (the seed before the
+      first policy entry). This cannot be narrowed: `--allowlist` is refused beside
+      `--ta-images`, and `allowlist fetch --pin` exits with an error on such a remote.
+    - It refuses `--measurements`, `--image-manifest`, `--rtmr`, `--expected-rtmr3`,
+      `--operator-pkey`, `--allowlist`, `--route-digest`, `--route-operator-key`,
+      `--pin-policy`, `--trust-operator` and `--min-tcb`.
   - **Init data.** `--init-data <hex>` (config key `init_data_digest`) requires the
     evidence to commit exactly this SHA-256 of the init-data document: SNP `HOST_DATA`,
     TDX `MR_CONFIG_ID`, or vTPM PCR[8] on Azure.
@@ -368,6 +405,10 @@ $ ./teerminator remote add 127.0.0.1:8087 https://<LB-IP>/ \
 
 # Optional hardening: pin the mesh CA to upgrade the verdict to specific-cluster.
 $ ./teerminator certs add ./mesh-ca.pem
+
+# Or take every cluster pin from what the router publishes, given the Trust Authority images you accept.
+$ ./teerminator remote add 127.0.0.1:8089 https://<router-host>/ \
+    --mode attest-lb --ta-images ./ta-images.json --operator-keys ./operator.pub
 ```
 
 ### Fetching the allowlist

@@ -253,6 +253,9 @@ type bundleSpec struct {
 	objects http.HandlerFunc
 	// measuredPolicies is the bundle's measured_policies list; nil omits it.
 	measuredPolicies []string
+	// published, when set, answers the chain and Trust Authority evidence
+	// paths under /.well-known/c8s/.
+	published http.HandlerFunc
 }
 
 // newServer serves the attest-lb bundle over TLS with the fixture's serving
@@ -274,6 +277,10 @@ func (f *lbFixture) newServer(t *testing.T, spec bundleSpec) *httptest.Server {
 		}
 		if spec.objects != nil && strings.HasPrefix(r.URL.Path, allowlistObjects) {
 			spec.objects(w, r)
+			return
+		}
+		if spec.published != nil && r.URL.Path != wellKnownAttestLB {
+			spec.published(w, r)
 			return
 		}
 		nonceB64 := r.URL.Query().Get("nonce")
