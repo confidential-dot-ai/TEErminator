@@ -235,19 +235,20 @@ func CertFingerprint(pemData []byte) (string, error) {
 // skipped, so the result holds every certificate a TLS trust pool would take
 // from data. No certificate at all is an error.
 func ParseCertificates(data []byte) ([]*x509.Certificate, error) {
-	const begin = "-----BEGIN "
+	begin, end := []byte("-----BEGIN "), []byte("-----END ")
 	var certs []*x509.Certificate
 	rest := data
 	for {
 		block, next := pem.Decode(rest)
 		if block == nil {
-			if bytes.Contains(rest, []byte(begin)) {
+			if bytes.Contains(rest, begin) || bytes.Contains(rest, end) {
 				return nil, errors.New("malformed PEM block")
 			}
 			break
 		}
 		// pem.Decode skips a malformed block and returns a later one.
-		if bytes.Count(rest[:len(rest)-len(next)], []byte(begin)) != 1 {
+		consumed := rest[:len(rest)-len(next)]
+		if bytes.Count(consumed, begin) != 1 || bytes.Count(consumed, end) != 1 {
 			return nil, errors.New("malformed PEM block")
 		}
 		rest = next
