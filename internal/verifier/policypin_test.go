@@ -430,7 +430,9 @@ func TestAttestLBPolicyPinRefuses(t *testing.T) {
 			setup: func(t *testing.T, c *pinnedCluster) (config.Remote, leafOpts, []string, *stubClaims) {
 				return pinnedRemote(c.log.pin()), leafOpts{noStamp: true}, nil, nil
 			},
-			want: policylog.CodeStampUnknown,
+			// C8s retries every stamp_unknown.
+			want:         policylog.CodeStampUnknown,
+			attestations: 2,
 		},
 		{
 			name: "stamp_names_no_entry",
@@ -640,6 +642,32 @@ func TestAttestLBPolicyPinRefetchesTheLogForANewerStamp(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed < ea.policy.retryDelay {
 		t.Errorf("Attest() took %s, want at least the retry delay %s", elapsed, ea.policy.retryDelay)
+	}
+}
+
+// TestAttestLBPolicyPinKeepsTheCodeWhenTheRetryRunsOutOfTime blocks the
+// second log fetch past the caller's deadline: the stamp_unknown of the
+// first attempt is reported, not the fetch the deadline cut short.
+func TestAttestLBPolicyPinKeepsTheCodeWhenTheRetryRunsOutOfTime(t *testing.T) {
+	isolateState(t)
+	c := newPinnedCluster(t, tdxNodes(t, "worker", launchDigestHex("a1")))
+	stubEvidenceClaims(t, tdxClaims([]string{c.log.event(c.policy), c.log.event(c.routes), c.log.event(c.nodes)}))
+	stamp := policylog.Ref{Seq: c.head.Seq + 1, Hash: c.head.Hash}
+	var fetches atomic.Int32
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("from") == "0" && fetches.Add(1) > 1 {
+			<-r.Context().Done()
+			return
+		}
+		c.log.serve(nil)(w, r)
+	}
+	ts := c.fixture(t, leafOpts{stamp: &stamp}).newServer(t, bundleSpec{platform: "tdx", log: handler})
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	_, err := newLBAttester(t, ts, pinnedRemote(c.log.pin()), nil).Attest(ctx)
+	if got := policylog.CodeOf(err); got != policylog.CodeStampUnknown || fetches.Load() != 2 {
+		t.Errorf("Attest() after %d log fetches = %v, want stamp_unknown after 2", fetches.Load(), err)
 	}
 }
 

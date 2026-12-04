@@ -327,7 +327,12 @@ func (e *EndpointAttester) Attest(ctx context.Context) (*SessionVerdict, error) 
 	e.client.CloseIdleConnections()
 	first := err
 	if v, err = e.attest(ctx); err != nil {
-		// The retry's error decides: its code is the one a caller reports.
+		if ctx.Err() != nil {
+			// The deadline, not the remote, ended the retry: the first
+			// attempt's code stands.
+			return nil, fmt.Errorf("%w; attesting again ran out of time: %v", first, err)
+		}
+		// Otherwise the retry's code is the one a caller reports.
 		return nil, fmt.Errorf("%v; after attesting again on new connections: %w", first, err)
 	}
 	return v, nil
