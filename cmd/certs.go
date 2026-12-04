@@ -30,15 +30,11 @@ func newCertsCmd() *cobra.Command {
 			for _, c := range cfg.Certs {
 				fmt.Printf("%s (%s):\n", c.CommonName, config.ShortFingerprint(c.Fingerprint))
 				fmt.Printf("    Fingerprint (SHA-256): %s\n", c.Fingerprint)
-				parsed, err := config.ParseCertificates([]byte(c.PEM))
-				if err == nil && len(parsed) != 1 {
-					err = fmt.Errorf("holds %d certificates", len(parsed))
-				}
+				cert, err := c.Certificate()
 				if err != nil {
 					fmt.Printf("    (unusable entry: %v; run `certs rm` on it and `certs add` the file again)\n\n", err)
 					continue
 				}
-				cert := parsed[0]
 				fmt.Printf("    Issued To:\n")
 				fmt.Printf("        Common Name:   %s\n", cert.Subject.CommonName)
 				if len(cert.Subject.Organization) > 0 {
@@ -112,7 +108,11 @@ func newCertsAddCmd() *cobra.Command {
 					return err
 				}
 				commonName := cert.Subject.CommonName
-				if slices.ContainsFunc(cfg.Certs, func(c config.Cert) bool { return c.Fingerprint == fingerprint }) {
+				if i := slices.IndexFunc(cfg.Certs, func(c config.Cert) bool { return c.Fingerprint == fingerprint }); i >= 0 {
+					if stored, err := cfg.Certs[i].Certificate(); err != nil || !stored.Equal(cert) {
+						return fmt.Errorf("stored entry %q (fingerprint %s) is unusable; run `certs rm` on it and add %s again",
+							cfg.Certs[i].CommonName, config.ShortFingerprint(fingerprint), pemFile)
+					}
 					report = append(report, fmt.Sprintf("Skipped certificate %q (fingerprint %s): already stored",
 						commonName, config.ShortFingerprint(fingerprint)))
 					continue
