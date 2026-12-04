@@ -44,9 +44,9 @@ For non-attested remotes served by a private CA (e.g. when testing with mkcert c
 
 Stored certificates are keyed by their SHA-256 fingerprint, not their subject: any number of CAs sharing a common name can be trusted at once (every c8s cluster's mesh CA is `CN=c8s Mesh CA`), so several clusters verify as specific-cluster concurrently. Only adding the exact same certificate twice is rejected.
 
-`certs add` stores each certificate in the file as its own entry, so a bundle of several CAs lists, trusts and pins exactly the certificates it prints, one fingerprint each. Certificates already stored are skipped, so re-adding a bundle with one new CA adds only that one. A file with a PEM block that is not a certificate, or a block with PEM headers, is refused.
+`certs add` stores each certificate in the file as its own entry, so a bundle of several CAs lists, trusts and pins exactly the certificates it prints, one fingerprint each. Certificates already stored are skipped, so re-adding a bundle with one new CA adds only that one; a file whose certificates are all stored already is refused. A file with a PEM block that is not a certificate, or a block with PEM headers, is refused.
 
-An entry stored by an earlier version that holds more than one certificate fails every tunnel at start, and `certs` flags it. Remove it with `certs rm` and add the file again.
+An entry stored by an earlier version that holds more than one certificate, or a block `certs add` now refuses, fails every tunnel at start, and `certs` flags it. Remove it with `certs rm` and add the file again.
 
 When the upstream's certificate does not match the host you dial — for example a LoadBalancer reached by **raw IP** whose cert only carries an internal DNS SAN like `c8s-tls-lb.c8s-system.svc` — pass `--server-name` on `remote add` to validate the certificate against that name (like `curl --resolve <name>:<port>:<ip>`); the connection still dials the URL host:
 
