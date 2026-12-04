@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"log"
@@ -219,33 +218,37 @@ func upstreamTLSConfig(target *url.URL, remote config.Remote, extraCAs []config.
 		ServerName: serverName,
 	}
 	if len(extraCAs) > 0 {
+		cas, err := parseExtraCAs(extraCAs)
+		if err != nil {
+			return nil, err
+		}
 		pool, err := x509.SystemCertPool()
 		if err != nil || pool == nil {
 			pool = x509.NewCertPool()
 		}
-		for _, c := range extraCAs {
-			if !pool.AppendCertsFromPEM([]byte(c.PEM)) {
-				return nil, fmt.Errorf("trust store: failed to parse stored CA %q", c.CommonName)
-			}
+		for _, ca := range cas {
+			pool.AddCert(ca)
 		}
 		tlsCfg.RootCAs = pool
 	}
 	return tlsCfg, nil
 }
 
-// parseExtraCAs parses every `certs add` PEM into a certificate. In attest-lb
-// mode these are the operator's optional mesh-CA pins: a committed CA that
-// byte-equals one of them upgrades the verdict to specific-cluster.
+// parseExtraCAs parses every `certs add` entry into its certificate. In
+// attest-lb mode these are the operator's optional mesh-CA pins: a committed
+// CA that byte-equals one of them upgrades the verdict to specific-cluster.
+// They are also the trust pool's extra roots, so each entry must hold exactly
+// the one certificate `certs add` displayed.
 func parseExtraCAs(extraCAs []config.Cert) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for _, c := range extraCAs {
-		block, _ := pem.Decode([]byte(c.PEM))
-		if block == nil {
-			return nil, fmt.Errorf("trust store: no PEM block in stored CA %q", c.CommonName)
-		}
-		cert, err := x509.ParseCertificate(block.Bytes)
+		cert, err := c.Certificate()
 		if err != nil {
-			return nil, fmt.Errorf("trust store: failed to parse stored CA %q: %w", c.CommonName, err)
+			name := fmt.Sprintf("%q", c.CommonName)
+			if c.Fingerprint != "" {
+				name += " (" + config.ShortFingerprint(c.Fingerprint) + ")"
+			}
+			return nil, fmt.Errorf("trust store: stored CA %s: %w; run `certs rm` on it and `certs add` the file again", name, err)
 		}
 		certs = append(certs, cert)
 	}
