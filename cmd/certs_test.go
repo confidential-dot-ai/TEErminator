@@ -80,6 +80,36 @@ func TestCertsAddStoresEachCertificate(t *testing.T) {
 	}
 }
 
+// TestCertsAddRefusesUnusableEntry checks that `certs add` does not report a
+// certificate as already stored when its entry, written by an earlier
+// version, holds the whole file.
+func TestCertsAddRefusesUnusableEntry(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	bundle := namedCAPEM(t, "a") + namedCAPEM(t, "b")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AddCert(config.Cert{CommonName: "a", PEM: bundle}); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(file, []byte(bundle), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := newCertsAddCmd()
+	cmd.SetArgs([]string{file})
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "certs rm") {
+		t.Errorf("certs add <bundle stored as one entry> = %v, want an error asking to remove the entry", err)
+	}
+}
+
 func namedCAPEM(t *testing.T, commonName string) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
