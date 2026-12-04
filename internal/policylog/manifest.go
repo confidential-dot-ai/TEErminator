@@ -155,9 +155,12 @@ func object(data []byte, required, optional []string) (map[string]json.RawMessag
 }
 
 func str(raw json.RawMessage) (string, error) {
-	var s string
 	if len(raw) == 0 || raw[0] != '"' {
 		return "", fmt.Errorf("not a JSON string")
 	}
-	return s, json.Unmarshal(raw, &s)
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return "", err
+	}
+	return s, nil
 }
