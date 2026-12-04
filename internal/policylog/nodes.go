@@ -11,8 +11,9 @@ import (
 )
 
 // NodeImage is a node image a client may match a node's evidence against:
-// an image of the nodes document that pins the platform measurements and
-// embeds its launch file, and fixes neither RTMR[3] nor an approver key.
+// an image of the nodes document that pins the platform measurements (on
+// TDX, MRTD, RTMR[1] and RTMR[2]) and embeds its launch file, and fixes
+// neither RTMR[3] nor an approver key.
 type NodeImage struct {
 	Name string
 	// TEE is the document's family: "tdx" or "sev-snp".
@@ -127,6 +128,10 @@ func nodeImage(tee string, item json.RawMessage) (NodeImage, bool, error) {
 		if err != nil || fixed || fields["mrtd"] == nil {
 			return image, false, err
 		}
+		identified, err := pinsGuestRTMRs(fields["rtmr"])
+		if err != nil || !identified {
+			return image, false, err
+		}
 		d := sha512.Sum384(image.LaunchFile)
 		origin := sha512.Sum384(append(make([]byte, sha512.Size384), d[:]...))
 		image.LaunchFileDigest, image.Origin = d[:], origin[:]
@@ -151,4 +156,18 @@ func fixesRTMR3(raw json.RawMessage) (bool, error) {
 		return false, fmt.Errorf("rtmr: %w", err)
 	}
 	return len(registers) > 3 && string(registers[3]) != "null", nil
+}
+
+// pinsGuestRTMRs reports whether a TDX image pins RTMR[1] and RTMR[2], the
+// registers that identify the guest kernel and command line: MRTD covers the
+// firmware alone.
+func pinsGuestRTMRs(raw json.RawMessage) (bool, error) {
+	if raw == nil {
+		return false, nil
+	}
+	var registers []json.RawMessage
+	if err := json.Unmarshal(raw, &registers); err != nil {
+		return false, fmt.Errorf("rtmr: %w", err)
+	}
+	return len(registers) > 2 && string(registers[1]) != "null" && string(registers[2]) != "null", nil
 }
