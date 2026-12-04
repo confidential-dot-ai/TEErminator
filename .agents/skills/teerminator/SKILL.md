@@ -122,7 +122,9 @@ When your client runs `teerminator mcp`, ask it instead of parsing command outpu
 
 ## Choose pins
 
-Start from the platform, then add what the user needs to be sure of.
+When the cluster has a policy pin, use it and nothing in the table below but the
+leaf and firmware pins (see "Pin a cluster by its policy pin"). Otherwise start from
+the platform, then add what the user needs to be sure of.
 
 | To require | Pass | Vouched by |
 |---|---|---|
@@ -155,6 +157,35 @@ verdict stays `Partial` in two cases:
   policy was not checked, and storing a CA does not change that. Report it.
 
 The README's "Policy history" section has the details.
+
+### Pin a cluster by its policy pin
+
+A C8s cluster created with policy keys publishes a signed policy log. Its policy pin,
+`<cluster>:<64-hex>`, is the one value you need from the user or the operator:
+
+```sh
+teerminator remote add 127.0.0.1:8080 https://api.example.com/ --mode attest-lb \
+  --policy-pin <cluster>:<64-hex>
+```
+
+Or pass the policy key file and the cluster name, `--policy-key <pem> --cluster <name>`,
+and `remote add` stores the pin they make. With each attestation TEErminator fetches the
+log, verifies it under the pin, and takes from it the node images, the RTMR[3] start, the
+allowlist, the routes and the mesh CA. The detail then reads `specific-cluster` and names
+the cluster, the policy log head, the node image and the node's position.
+
+- Beside the pin, `remote add` refuses every pin the log replaces: `--measurements`,
+  `--image-manifest`, `--expected-rtmr3`, `--operator-pkey`, `--rtmr`, `--init-data`,
+  `--allowlist`, `--route-digest`, `--route-operator-key`, `--routes-floor`,
+  `--pin-policy`, `--sigstore-trusted-root`, `--trust-operator` and
+  `--trust-operator-key`. `--workload`, `--sandbox-id`, `--component-set`, `--min-tcb`
+  and `--tdx-tcb-status` still apply.
+- `--log-floor <seq>:<hash>` refuses a node whose position is older than that log entry.
+  TEErminator also keeps a floor per pin, raised by each passing check, under
+  `teerminator/state/` next to the config file. Do not delete it to make a check pass.
+- An SEV-SNP node has no register to prove its position. Pass
+  `--allow-unproven-position` only when the user accepts that the Trust Authority, not
+  the hardware, vouches for it. The verdict then carries a warning that says so.
 
 Rules that fail closed:
 
@@ -198,6 +229,16 @@ certificate must be named by its public hostname, in the URL or with
 | `policy_history_not_pinned` | The node enforced a policy since boot, or the mesh certificate was issued under one, that is not in your pins | Report the digest |
 | `policy_history_unsigned` | A policy carries no operator signature your keys verify, or TEErminator could not fetch the policy or its signature | Report the digest and the rest of the detail |
 | `allowlist_digest_mismatch` | A served policy does not hash to its digest | Report it |
+| `log_unavailable` | The cluster serves no policy log, or TEErminator could not read it | Check the URL and retry. A cluster without policy keys has no log: ask the user whether the pin is for this cluster. Do not replace the pin with other pins |
+| `log_invalid`, `no_policy_role`, `wrong_pin` | The log fails verification, or its genesis does not name the pinned policy keys | Report it. Do not change the pin unless the user gives a new one |
+| `evidence_invalid`, `wrong_ca` | The evidence or transcript fails, or the mesh CA is not the one the log's genesis names | Report it |
+| `leaf_invalid` | The front door's certificate is valid for too long, or starts in the future | Retry once, then report it. Check this machine's clock |
+| `stamp_unknown` | The front door's certificate names no policy log entry, after one retry 5 seconds later | Retry once, then report it |
+| `node_image_denied`, `journal_empty`, `journal_unmapped` | The node runs no image the log admits, or its RTMR[3] proves no position in the log | Report it |
+| `node_stale` | The node is behind the policy log entry its Trust Authority stamped, after one retry 5 seconds later | Retry later. Report it if it lasts |
+| `state_mismatch` | The certificate's allowlist or the attested routes are not in force in the log | Report it |
+| `below_floor` | The node's position is older than `--log-floor` or the floor TEErminator kept | Report it. Do not lower or delete the floor |
+| `position_unproven` | An SEV-SNP node, and the remote does not pass `--allow-unproven-position` | Ask the user whether a Trust Authority-vouched position is acceptable |
 | `routes_stale` | The ingress's route manifest is stale. Attesting again does not help | Retry later. Report it if it lasts |
 | A hostname or certificate chain error on an ACME front door | `--server-name` is not the hostname on the certificate, or the chain is not trusted | Use the hostname the user or operator names, never the one the server presented. An error with the right name is a finding |
 

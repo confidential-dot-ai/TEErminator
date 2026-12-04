@@ -34,6 +34,7 @@ func listRemotesTool() *mcp.Tool {
 		Description: "Lists the configured remotes and trusted CA certificates. " +
 			"Each remote has its local address, its remote URL without userinfo, query or fragment, " +
 			"its attestation mode, whether a bearer token is stored, and its pins. " +
+			"A policy_pin, `<cluster>:<digest>`, is the one trust input of its remote: the remote takes the rest from the cluster's policy log. " +
 			"last_status is the status the last `teerminator status` run recorded, not a live check. " +
 			"Each CA is named by its SHA-256 fingerprint. " +
 			"This tool does not contact any remote.",

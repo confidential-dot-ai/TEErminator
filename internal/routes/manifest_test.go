@@ -16,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/confidential-dot-ai/TEErminator/internal/strictjson"
 )
 
 // The parser tests follow the c8s pkg/routes tests case for case, so a
@@ -217,7 +219,7 @@ func TestParseRejects(t *testing.T) {
 		{name: "lone low surrogate", raw: `{"schema":"\udc00"}`, wantErr: "unpaired Unicode surrogate"},
 		{name: "high surrogate before a non-surrogate", raw: `{"schema":"\ud800\u0041"}`, wantErr: "unpaired Unicode surrogate"},
 		{name: "high surrogate at the end of a string", raw: `{"schema":"\ud800"}`, wantErr: "unpaired Unicode surrogate"},
-		{name: "nesting beyond the limit", raw: strings.Repeat("[", maxDepth+1) + strings.Repeat("]", maxDepth+1), wantErr: "depth"},
+		{name: "nesting beyond the limit", raw: strings.Repeat("[", strictjson.MaxDepth+1) + strings.Repeat("]", strictjson.MaxDepth+1), wantErr: "depth"},
 		{name: "truncated", raw: `{"schema": `, wantErr: "route manifest: JSON document is empty or truncated"},
 		{name: "trailing data", raw: `{} {}`, wantErr: "exactly one JSON document"},
 		{name: "duplicate key", raw: `{"schema":"c8s.routes/v1","schema":"c8s.routes/v1","revision":1,"notBefore":"2026-09-01T00:00:00Z","maxAgeSeconds":1,"hosts":{}}`, wantErr: "duplicate"},
@@ -361,13 +363,5 @@ func TestParseRejects(t *testing.T) {
 				t.Errorf("parseManifest(%.200s) = %v, want error containing %q", b, err, tt.wantErr)
 			}
 		})
-	}
-}
-
-func TestValidateJSONAccepts(t *testing.T) {
-	for _, in := range []string{`"😀"`, `"\\u"`, `"\\ud800"`, `{"a":[{"a":1},{"a":2}]}`} {
-		if err := validateJSON([]byte(in)); err != nil {
-			t.Errorf("validateJSON(%s) = %v, want nil", in, err)
-		}
 	}
 }

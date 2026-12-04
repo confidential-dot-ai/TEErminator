@@ -369,7 +369,72 @@ $ ./teerminator remote add 127.0.0.1:8087 https://<LB-IP>/ \
 
 # Optional hardening: pin the mesh CA to upgrade the verdict to specific-cluster.
 $ ./teerminator certs add ./mesh-ca.pem
+
+# Trust a cluster created with policy keys by its policy pin alone.
+$ ./teerminator remote add 127.0.0.1:8089 https://app.example/ \
+    --mode attest-lb --policy-pin <cluster>:<64-hex>
 ```
+
+### Pinning a cluster by its policy pin
+
+A C8s cluster created with policy keys signs every document a client relies on into
+its policy log, and serves the log at `/.well-known/c8s/log`. Its policy pin,
+`<cluster>:<digest>`, names the cluster and the SHA-256 digest of the policy key set
+its genesis entry names. With `--policy-pin` (config key `policy_pin`), the pin is the
+only trust input of the remote. To compute the pin from the policy public keys, pass
+`--policy-key <pem-file> --cluster <name>` instead; `remote add` stores the pin.
+
+Each attestation then also does the following, in order, and fails closed with the
+code in parentheses:
+
+1. Fetches the log from its first entry, a page at a time until a page holds no entry,
+   and verifies it under the pin: linkage, the cluster name, and every policy entry's
+   signature and manifest (`log_unavailable` when the cluster serves no log,
+   `log_invalid`, `no_policy_role`, `wrong_pin`). The head a page names is a hint
+   only. A page is capped at 5 MiB and the log at 64 MiB.
+2. Verifies the evidence and the transcript as above (`evidence_invalid`).
+3. Requires the mesh CA key to be the one the log's genesis names (`wrong_ca`), and the
+   router's mesh leaf to be valid for at most one minute from at most five minutes
+   ahead of this machine's clock (`leaf_invalid`). The leaf carries the log head its
+   Trust Authority held when it issued it, in extension `1.3.6.1.4.1.66378.1.12`. That
+   head must be an entry of the log at or after its first policy entry
+   (`stamp_unknown`).
+4. Matches the evidence against the node images of the log's `nodes` document at that
+   head: launch digest, RTMR[1] and RTMR[2] on TDX, and the launch file the image
+   embeds (`node_image_denied`). On TDX, RTMR[3] must replay from that launch file
+   through the bundle's `measured_policies`, and every replayed line must be the event
+   of a policy entry, in log order (`journal_empty`, `journal_unmapped`). The last one
+   is the node's position. The image must also be in force at the position.
+5. Requires the position to reach the newest policy entry at the stamped head
+   (`node_stale`).
+6. Requires the leaf's allowlist stamp to be the allowlist in force at the stamped
+   head, and the attested route digest to be a route manifest in force from the
+   position on (`state_mismatch`).
+7. Requires the position to reach the floor (`below_floor`). `--log-floor <seq>:<hash>`
+   (config key `log_floor`) sets a starting floor, and the log must hold that entry.
+   TEErminator also keeps a floor per pin, in `teerminator/state/` next to the config
+   file, and raises it to the position after each passing attestation.
+
+The router's copy of the log, and the node, can trail the Trust Authority by up to
+5 seconds. On `stamp_unknown` or `node_stale`, TEErminator waits 5 seconds, then
+attests once more on new connections, the log fetch included, and reports the code of
+that attempt.
+
+An SEV-SNP node has no runtime register to prove its position, and fails with
+`position_unproven`. `--allow-unproven-position` (config key
+`allow_unproven_position`) accepts it at the newest policy entry of the stamped head;
+the verdict then warns that the Trust Authority, not a register, vouches for the
+position.
+
+The log replaces `--measurements`, `--image-manifest`, `--expected-rtmr3`,
+`--operator-pkey`, `--rtmr`, `--init-data`, `--allowlist`, `--route-digest`,
+`--route-operator-key`, `--routes-floor`, `--pin-policy`, `--sigstore-trusted-root`,
+`--trust-operator` and `--trust-operator-key`: each is refused beside the pin, and
+there is no fallback to them. `--workload`, `--sandbox-id`, `--component-set`,
+`--min-tcb` and `--tdx-tcb-status` still apply. A stored CA (`certs add`) changes nothing
+for this remote: its verdict is `specific-cluster`. `status` adds the cluster, the
+policy log head, the node image and the position, and says whether RTMR[3] proves the
+position.
 
 ### Fetching the allowlist
 
@@ -415,7 +480,8 @@ decides the outcome.
 An existing output file is never overwritten without `--force`, and when that file is the
 remote's current `--allowlist` pin the refusal says so — replacing it changes the document
 every later handshake is checked against. `--pin` stores the freshly written file as that
-pin, which is the bootstrap this command exists for.
+pin, which is the bootstrap this command exists for. A remote with a policy pin takes its
+allowlist from the policy log, so `--pin` refuses it.
 
 ```
 $ ./teerminator certs add <CA PEM File>
@@ -488,13 +554,14 @@ does not record the statuses it finds, and it runs one call at a time.
 The server reads the config file on every call. It does not change the config, and
 it does not create one. The tools do not return tokens, certificate PEMs or the names
 in stored CA certificates. `pins` holds a remote's pin settings as the config file
-spells them, which includes `server_name`, the paths of pinned files and the operator
-public keys in full. Remote URLs
+spells them, which includes `server_name`, the paths of pinned files, the operator
+public keys in full and a `policy_pin`. Remote URLs
 keep only their scheme, host and path. The tools take no URL, file path or pin, so
 they cannot add, change or remove a remote, pin, certificate or token.
 
 Act on `status` and `warning`. `warning` is TEErminator's own caveat on a `Verified`
-or `Partial` status, such as a TDX measurement pin that leaves the guest kernel unmeasured. It is
+or `Partial` status, such as a TDX measurement pin that leaves the guest kernel unmeasured, or
+a node position that the Trust Authority, not a register, vouches for. It is
 empty when there is none.
 
 `untrusted_detail` is the check's detail line, cut to 1,000 characters and quoted as

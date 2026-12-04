@@ -257,6 +257,21 @@ func TestRemoteKey(t *testing.T) {
 			r.ComponentSets = []string{"0.43.0"}
 			return RemoteKey("lb.example:443", r, nil, nil)
 		}(),
+		"policy pin": func() string {
+			r := base
+			r.PolicyPin = "lane:" + strings.Repeat("ab", 32)
+			return RemoteKey("lb.example:443", r, nil, nil)
+		}(),
+		"log floor": func() string {
+			r := base
+			r.LogFloor = "3:" + strings.Repeat("ab", 32)
+			return RemoteKey("lb.example:443", r, nil, nil)
+		}(),
+		"unproven position allowed": func() string {
+			r := base
+			r.AllowUnprovenPosition = true
+			return RemoteKey("lb.example:443", r, nil, nil)
+		}(),
 		"pinned file":               RemoteKey("lb.example:443", base, map[string][]byte{"/a": {1, 2, 3}}, nil),
 		"other pinned file":         RemoteKey("lb.example:443", base, map[string][]byte{"/b": {1, 2, 3}}, nil),
 		"other pinned file content": RemoteKey("lb.example:443", base, map[string][]byte{"/a": {4, 5, 6}}, nil),

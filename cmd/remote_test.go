@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/policylog"
 )
 
 func TestRemoteAddStoresTheServerNameItWasGiven(t *testing.T) {
@@ -432,6 +433,105 @@ func TestRemoteAddReleaseSeed(t *testing.T) {
 			}
 			if r.SigstoreTrustedRoot != absRoot {
 				t.Errorf("sigstore_trusted_root = %q, want %q", r.SigstoreTrustedRoot, absRoot)
+			}
+		})
+	}
+}
+
+func TestRemoteAddPolicyPin(t *testing.T) {
+	dir := t.TempDir()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&k.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
+	keyFile := filepath.Join(dir, "policy.pub")
+	if err := os.WriteFile(keyFile, pub, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pin, err := policylog.NewPin("lane", pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor := "3:" + strings.Repeat("ab", 32)
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    config.Remote
+		wantErr string
+	}{
+		{
+			name: "pin",
+			args: []string{"--mode", "attest-lb", "--policy-pin", pin.String(), "--log-floor", floor, "--allow-unproven-position"},
+			want: config.Remote{PolicyPin: pin.String(), LogFloor: floor, AllowUnprovenPosition: true},
+		},
+		{
+			name: "pin_from_the_policy_keys",
+			args: []string{"--mode", "attest-lb", "--policy-key", keyFile, "--cluster", "lane"},
+			want: config.Remote{PolicyPin: pin.String()},
+		},
+		{
+			name:    "pin_and_policy_keys",
+			args:    []string{"--mode", "attest-lb", "--policy-pin", pin.String(), "--policy-key", keyFile, "--cluster", "lane"},
+			wantErr: "pass one",
+		},
+		{
+			name:    "policy_keys_without_a_cluster",
+			args:    []string{"--mode", "attest-lb", "--policy-key", keyFile},
+			wantErr: "go together",
+		},
+		{
+			name:    "pin_beside_measurements",
+			args:    []string{"--mode", "attest-lb", "--policy-pin", pin.String(), "--measurements", strings.Repeat("ab", 48)},
+			wantErr: "--measurements cannot be combined with --policy-pin",
+		},
+		{
+			name:    "pin_beside_an_operator_key",
+			args:    []string{"--mode", "attest-lb", "--policy-pin", pin.String(), "--operator-pkey", keyFile},
+			wantErr: "--operator-pkey cannot be combined with --policy-pin",
+		},
+		{
+			name:    "pin_beside_an_allowlist",
+			args:    []string{"--mode", "attest-lb", "--policy-pin", pin.String(), "--allowlist", keyFile},
+			wantErr: "--allowlist cannot be combined with --policy-pin",
+		},
+		{
+			name:    "floor_without_a_pin",
+			args:    []string{"--mode", "attest-lb", "--measurements", strings.Repeat("ab", 48), "--log-floor", floor},
+			wantErr: "require --policy-pin",
+		},
+		{
+			name:    "pin_without_attest_lb",
+			args:    []string{"--policy-pin", pin.String()},
+			wantErr: "--policy-pin requires --mode attest-lb",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			cmd := newRemoteAddCmd("teerm")
+			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://api.example.com/"}, tc.args...))
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			err := cmd.Execute()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("remote add %q = %v, want an error containing %q", tc.args, err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("remote add %q = %v", tc.args, err)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := cfg.Remotes[0]
+			if got.PolicyPin != tc.want.PolicyPin || got.LogFloor != tc.want.LogFloor || got.AllowUnprovenPosition != tc.want.AllowUnprovenPosition || len(got.RouteOperatorKeys) > 0 {
+				t.Errorf("remote add %q stored %+v, want %+v", tc.args, got, tc.want)
 			}
 		})
 	}

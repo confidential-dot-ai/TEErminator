@@ -168,6 +168,21 @@ func TestAllowlistFetchUnknownRemote(t *testing.T) {
 	}
 }
 
+func TestAllowlistFetchWillNotPinBesideAPolicyPin(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	writeConfig(t, config.Config{Remotes: []config.Remote{{
+		Local: "127.0.0.1:8080", Remote: "https://api.example.com/", Mode: config.AttestEndpoint,
+		PolicyPin: "lane:" + strings.Repeat("ab", 32),
+	}}})
+	cmd := newAllowlistCmd(DefaultName)
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"fetch", "127.0.0.1:8080", "-o", filepath.Join(t.TempDir(), "a.json"), "--pin"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--policy-pin") {
+		t.Fatalf("allowlist fetch --pin on a policy-pinned remote = %v, want it refused", err)
+	}
+}
+
 // writeConfig stores cfg where config.Load will find it.
 func writeConfig(t *testing.T, cfg config.Config) {
 	t.Helper()

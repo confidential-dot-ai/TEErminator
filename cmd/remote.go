@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/policylog"
 	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/TEErminator/internal/routes"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
@@ -180,6 +181,11 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		trustedRoot   string
 		trustOperator bool
 		trustKeyFiles []string
+		policyPin     string
+		policyKeyFile string
+		cluster       string
+		logFloor      string
+		unproven      bool
 	)
 
 	cmd := &cobra.Command{
@@ -206,6 +212,9 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if policyPin, err = policyPinFlag(policyPin, policyKeyFile, cluster); err != nil {
+				return err
+			}
 			if len(routeDigests) > 0 && len(routeKeyFiles) > 0 {
 				return fmt.Errorf("--route-digest and --route-operator-key are mutually exclusive: each is a complete route check; pass one")
 			}
@@ -215,7 +224,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			// On a c8s server node the RTMR[3] launch key must equal the key
 			// the router verifies its route manifest under (c8s launchconfig),
 			// so --operator-pkey also checks the route signature by default.
-			if operatorPkey != "" && len(routeDigests) == 0 && len(routeKeyFiles) == 0 {
+			if operatorPkey != "" && policyPin == "" && len(routeDigests) == 0 && len(routeKeyFiles) == 0 {
 				if u, err := url.Parse(remoteURL); err == nil && u.Hostname() != "" && net.ParseIP(u.Hostname()) == nil {
 					routeKeyFiles = []string{operatorPkey}
 					fmt.Println("Note: --operator-pkey also verifies the published route manifest (no --route-digest or --route-operator-key given).")
@@ -244,6 +253,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				OperatorPubkeyPath: operatorPkey, RTMRs: rtmrs, InitDataDigest: initData, SandboxID: sandboxID,
 				ComponentSets: componentSets, RouteOperatorKeys: routeOperatorKeys, RouteFloor: routesFloor,
 				PinnedPolicies: pinPolicies, SigstoreTrustedRoot: trustedRoot, TrustOperator: trustOperator, TrustOperatorKeys: trustOperatorKeys,
+				RouteDigests: routeDigests, AllowlistPath: allowlistPath, WorkloadName: workload,
+				PolicyPin: policyPin, LogFloor: logFloor, AllowUnprovenPosition: unproven,
 			}); err != nil {
 				return err
 			}
@@ -311,7 +322,10 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				PinnedPolicies:     pinPoliciesStored,
 				TrustOperator:      trustOperator,
 				TrustOperatorKeys:  trustOperatorKeys,
+				PolicyPin:          policyPin,
+				LogFloor:           logFloor,
 			}
+			r.AllowUnprovenPosition = unproven
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := verifier.RequireAttestLBForPins(r); err != nil {
 				return err
@@ -355,7 +369,34 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&trustedRoot, "sigstore-trusted-root", "", "Sigstore trusted_root.json that a seed: --pin-policy's release statement signature verifies under, offline. Required by, and only valid with, a seed: --pin-policy")
 	f.BoolVar(&trustOperator, "trust-operator", false, "accept every policy in the node's replayed history, and the one the mesh leaf was issued under, only when the Trust Authority stores its document with a write token signed under --trust-operator-key: each one is fetched from /allowlist/objects/sha256/<hex>, re-hashed, and its token verified. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=) and --trust-operator-key; excludes --pin-policy")
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
+	f.StringVar(&policyPin, "policy-pin", "", "trust a C8s cluster by its policy pin, <cluster>:<64 lowercase hex>: the cluster name and the digest of the policy key set its genesis names. With each attestation, fetch the cluster's policy log (/.well-known/c8s/log), verify it under the pin, and take the node images, the RTMR[3] origin, the allowlist, the routes and the mesh CA from it. Excludes every pin the log replaces: --measurements, --image-manifest, --expected-rtmr3, --operator-pkey, --rtmr, --init-data, --allowlist, --route-digest, --route-operator-key, --routes-floor, --pin-policy, --sigstore-trusted-root, --trust-operator and --trust-operator-key. Requires --mode attest-lb")
+	f.StringVar(&policyKeyFile, "policy-key", "", "PEM file of the cluster's genesis policy public keys (P-256); with --cluster, computes and stores the --policy-pin")
+	f.StringVar(&cluster, "cluster", "", "with --policy-key: the cluster name the policy pin names")
+	f.StringVar(&logFloor, "log-floor", "", "with --policy-pin: <seq>:<entry hash hex> of a policy log entry the node's position must reach, and the log must hold. It seeds the floor TEErminator keeps per pin outside the config and raises with each passing verdict")
+	f.BoolVar(&unproven, "allow-unproven-position", false, "with --policy-pin: accept a node without a runtime register (SEV-SNP) at the position the Trust Authority stamped into its leaf, which no register proves. The verdict warns that the Trust Authority, not a register, vouches for the position")
 	return cmd
+}
+
+// policyPinFlag returns the policy pin to store: --policy-pin as given, or the
+// pin of the --policy-key file and --cluster name.
+func policyPinFlag(pin, keyFile, cluster string) (string, error) {
+	switch {
+	case pin != "" && (keyFile != "" || cluster != ""):
+		return "", errors.New("--policy-pin and --policy-key with --cluster are two spellings of one pin: pass one")
+	case keyFile == "" && cluster == "":
+		return pin, nil
+	case keyFile == "" || cluster == "":
+		return "", errors.New("--policy-key and --cluster go together: the pin names the cluster and its policy key set")
+	}
+	keys, err := os.ReadFile(keyFile)
+	if err != nil {
+		return "", fmt.Errorf("reading --policy-key: %w", err)
+	}
+	computed, err := policylog.NewPin(cluster, keys)
+	if err != nil {
+		return "", fmt.Errorf("--policy-key %s with --cluster %s: %w", keyFile, cluster, err)
+	}
+	return computed.String(), nil
 }
 
 func validateRemoteURL(remoteURL string) error {
