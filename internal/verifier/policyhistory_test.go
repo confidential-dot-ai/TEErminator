@@ -232,8 +232,8 @@ func TestAttestLBSignedPolicyCache(t *testing.T) {
 }
 
 func TestAttestLBPinnedReleaseSeed(t *testing.T) {
-	const releaseDir = "../release/testdata/v0.108.0"
-	trustedRoot, err := filepath.Abs("../release/testdata/trusted_root.json")
+	const releaseDir = "../../testdata/release/v0.108.0"
+	trustedRoot, err := filepath.Abs("../../testdata/release/trusted_root.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -16,7 +17,7 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
-	"github.com/confidential-dot-ai/TEErminator/internal/release"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/release"
 )
 
 // SessionCache memoises attestation verdicts per remote so a long-lived TLS
@@ -138,8 +139,9 @@ func (c *SessionCache) InvalidateVerdict(key string, expect *Expect) bool {
 
 // PinnedFileDigests returns the SHA-256 of every file a remote's pins name,
 // keyed by path: the allowlist, the image manifest, the operator public key,
-// the ta_images file, the pinned policy documents, and for a release seed its statement, bundle
-// and Sigstore trusted root. The statement lists the seed's own digest.
+// the ta_images file, the pinned policy documents, for a release seed its statement, bundle
+// and Sigstore trusted root, and the files Load reads of each release. The
+// statement lists the seed's own digest.
 func PinnedFileDigests(r config.Remote) (map[string][]byte, error) {
 	paths := []string{r.AllowlistPath, r.ImageManifestPath, r.OperatorPubkeyPath, r.SigstoreTrustedRoot, r.TAImages}
 	for _, p := range r.PinnedPolicies {
@@ -154,6 +156,17 @@ func PinnedFileDigests(r config.Remote) (map[string][]byte, error) {
 			continue
 		}
 		paths = append(paths, p)
+	}
+	for _, dir := range r.Releases {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, fmt.Errorf("read release: %w", err)
+		}
+		for _, e := range entries {
+			if !e.IsDir() {
+				paths = append(paths, filepath.Join(dir, e.Name()))
+			}
+		}
 	}
 	files := make(map[string][]byte)
 	for _, p := range paths {

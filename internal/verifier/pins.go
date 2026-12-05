@@ -11,11 +11,11 @@ import (
 	"strings"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
-	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
 	"github.com/confidential-dot-ai/attestation-go/refvalues"
 	"github.com/confidential-dot-ai/attestation-go/remote"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/release"
 )
 
 // platformPins are the resolved platform-complete measurement pins of one
@@ -78,8 +78,8 @@ func ValidatePinCombination(r config.Remote) error {
 		if err := checkTAImagesPins(r); err != nil {
 			return err
 		}
-	} else if len(r.OperatorKeys) > 0 {
-		return errors.New("--operator-keys requires --ta-images")
+	} else if len(r.OperatorKeys) > 0 || len(r.Releases) > 0 {
+		return errors.New("--operator-keys and --release require --ta-images")
 	}
 	if r.ImageManifestPath == "" {
 		if r.Mode == config.AttestEndpoint && len(r.Measurements) == 0 && r.TAImages == "" {
@@ -128,8 +128,8 @@ func ValidatePinCombination(r config.Remote) error {
 	if seedPins > 0 && r.SigstoreTrustedRoot == "" {
 		return errSeedNeedsTrustedRoot
 	}
-	if seedPins == 0 && r.SigstoreTrustedRoot != "" {
-		return errors.New("--sigstore-trusted-root requires a seed: --pin-policy, the only pin it verifies")
+	if seedPins == 0 && len(r.Releases) == 0 && r.SigstoreTrustedRoot != "" {
+		return errors.New("--sigstore-trusted-root requires a seed: --pin-policy or --release, the pins it verifies")
 	}
 	if len(r.TrustOperatorKeys) > 0 && !r.TrustOperator {
 		return errors.New("--trust-operator-key requires --trust-operator")
@@ -169,6 +169,9 @@ func checkTAImagesPins(r config.Remote) error {
 	}
 	if len(r.OperatorKeys) == 0 {
 		return errors.New("--ta-images requires --operator-keys: the public keys of the operator whose cluster you accept, which must have signed the chain's genesis")
+	}
+	if len(r.Releases) == 0 || r.SigstoreTrustedRoot == "" {
+		return errors.New("--ta-images requires --release and --sigstore-trusted-root: the operator key chooses what the cluster runs, and only a release you trust bounds that choice")
 	}
 	var refused []string
 	for _, pin := range []struct {

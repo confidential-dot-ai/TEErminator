@@ -360,8 +360,8 @@ func TestRemoteAddComponentSet(t *testing.T) {
 // time and stored with absolute paths.
 func TestRemoteAddReleaseSeed(t *testing.T) {
 	const (
-		statement   = "../internal/release/testdata/v0.108.0/release-statement.json"
-		trustedRoot = "../internal/release/testdata/trusted_root.json"
+		statement   = "../testdata/release/v0.108.0/release-statement.json"
+		trustedRoot = "../testdata/release/trusted_root.json"
 	)
 	manifest := filepath.Join(t.TempDir(), "manifest.json")
 	body := `{"mrtd":"` + strings.Repeat("1a", 48) + `","rtmr1":"` + strings.Repeat("2b", 48) + `","rtmr2":"` + strings.Repeat("3c", 48) + `"}`

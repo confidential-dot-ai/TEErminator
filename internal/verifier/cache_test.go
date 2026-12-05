@@ -288,7 +288,7 @@ func TestRemoteKey(t *testing.T) {
 // A seed pin's verdict must follow its statement, bundle and trusted root; the
 // statement lists the seed's digest.
 func TestPinnedFileDigestsReleaseSeed(t *testing.T) {
-	dir := "../release/testdata"
+	dir := "../../testdata/release"
 	r := config.Remote{
 		PinnedPolicies:      []string{"seed:" + dir + "/v0.108.0/release-statement.json:tdx"},
 		SigstoreTrustedRoot: dir + "/trusted_root.json",

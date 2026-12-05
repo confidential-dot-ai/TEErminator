@@ -16,11 +16,11 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
-	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/TEErminator/internal/routes"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
 	"github.com/confidential-dot-ai/attestation-go/refvalues"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/release"
 	"github.com/spf13/cobra"
 )
 
@@ -221,6 +221,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		trustKeyFiles []string
 		taImages      string
 		operatorKeys  string
+		releases      []string
 	)
 
 	cmd := &cobra.Command{
@@ -267,6 +268,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				{"--trust-operator-key", strings.Join(trustKeyFiles, ",")},
 				{"--ta-images", taImages},
 				{"--operator-keys", operatorKeys},
+				{"--release", strings.Join(releases, ",")},
 			}); err != nil {
 				return err
 			}
@@ -314,7 +316,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				OperatorPubkeyPath: operatorPkey, RTMRs: rtmrs, InitDataDigest: initData, SandboxID: sandboxID,
 				ComponentSets: componentSets, RouteOperatorKeys: routeOperatorKeys, RouteFloor: routesFloor,
 				PinnedPolicies: pinPolicies, SigstoreTrustedRoot: trustedRoot, TrustOperator: trustOperator, TrustOperatorKeys: trustOperatorKeys,
-				TAImages: taImages, OperatorKeys: operatorKeyBundle, AllowlistPath: allowlistPath, RouteDigests: routeDigests,
+				TAImages: taImages, OperatorKeys: operatorKeyBundle, Releases: releases, AllowlistPath: allowlistPath, RouteDigests: routeDigests,
 			}); err != nil {
 				return err
 			}
@@ -351,6 +353,10 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				return err
 			}
 			taImagesStored, err := validateTAImagesFlag(taImages)
+			if err != nil {
+				return err
+			}
+			releasesStored, err := validateReleaseFlags(releases, taImagesStored, trustedRootStored)
 			if err != nil {
 				return err
 			}
@@ -394,6 +400,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TrustOperatorKeys:  trustOperatorKeys,
 				TAImages:           taImagesStored,
 				OperatorKeys:       operatorKeyBundle,
+				Releases:           releasesStored,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := cfg.AddRemote(r); err != nil {
@@ -432,10 +439,11 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&sandboxID, "sandbox-id", "", "CRI pod sandbox ID the committed mesh leaf must carry (OID 1.3.6.1.4.1.66378.1.4); CA-vouched, like --workload")
 	f.StringSliceVar(&componentSets, "component-set", nil, "component set the committed mesh leaf must carry (OID 1.3.6.1.4.1.66378.1.11), as <version>[@sha256:<64 lowercase hex>] (repeatable / comma-separated; any one matching passes). With --allowlist, the file's components section must also hold the leaf's set. CA-vouched, like --workload. Requires --mode attest-lb")
 	f.StringSliceVar(&pinPolicies, "pin-policy", nil, "accepted allowlist policies (repeatable / comma-separated), each a sha256:<hex> digest or the path of an allowlist document hashed exactly as read (the bytes GET /allowlist serves), or seed:<release-statement.json>:<tdx|sev-snp>, a C8s release's allowlist seed verified against its signed release statement (see --sigstore-trusted-root): every policy in the node's replayed history, and the one the mesh leaf was issued under, must be one of these. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=); excludes --trust-operator")
-	f.StringVar(&trustedRoot, "sigstore-trusted-root", "", "Sigstore trusted_root.json that a seed: --pin-policy's release statement signature verifies under, offline. Required by, and only valid with, a seed: --pin-policy")
+	f.StringVar(&trustedRoot, "sigstore-trusted-root", "", "Sigstore trusted_root.json that a seed: --pin-policy's release statement signature verifies under, offline. Required by, and only valid with, a seed: --pin-policy or --release")
 	f.BoolVar(&trustOperator, "trust-operator", false, "accept every policy in the node's replayed history, and the one the mesh leaf was issued under, only when the Trust Authority (CDS) stores its document with a write token signed under --trust-operator-key: each one is fetched from /allowlist/objects/sha256/<hex>, re-hashed, and its token verified. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=) and --trust-operator-key; excludes --pin-policy")
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
+	f.StringArrayVar(&releases, "release", nil, "with --ta-images: `directory` of a C8s release whose code you accept (repeatable, as while a cluster moves between releases), holding its release and guest statements with their Sigstore bundles, the allowlist seed and component set of the cluster's CPU TEE, and that TEE's worker guest manifest.json as worker-<tdx|sev-snp>-manifest.json (C8s docs/verify.md). Every node image and allowlist the chain has held, and the Trust Authority's seed, must be of these releases: node and workload images by measurement and digest, component sets whole. The operator still chooses each workload's command, arguments, environment, mounts, grants and egress, and the routes. Verified under --sigstore-trusted-root. Required by --ta-images")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
 	return cmd
 }
@@ -450,6 +458,28 @@ func validateTAImagesFlag(path string) (string, error) {
 		return "", fmt.Errorf("--ta-images: %w", err)
 	}
 	return filepath.Abs(path)
+}
+
+// validateReleaseFlags verifies each --release directory for the TEE of the
+// --ta-images file and returns the absolute paths to store.
+func validateReleaseFlags(dirs []string, taImages, trustedRoot string) ([]string, error) {
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	images, err := refvalues.Load(taImages)
+	if err != nil {
+		return nil, fmt.Errorf("--ta-images: %w", err)
+	}
+	stored := make([]string, len(dirs))
+	for i, dir := range dirs {
+		if _, err := release.Load(dir, images.Family, trustedRoot); err != nil {
+			return nil, fmt.Errorf("--release %s: %w", dir, err)
+		}
+		if stored[i], err = filepath.Abs(dir); err != nil {
+			return nil, err
+		}
+	}
+	return stored, nil
 }
 
 // validateOperatorPkeyFlag checks --operator-pkey holds one P-256 PEM public
