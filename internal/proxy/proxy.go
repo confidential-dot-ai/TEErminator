@@ -408,15 +408,85 @@ func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error)
 // forwarded traffic must run on a connection presenting the same certificate
 // DER, otherwise the session re-attests.
 func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.Response, error) {
+	// The body is recorded as the first attempt sends it, never read ahead:
+	// nothing of it is read before an attestation passes.
+	var rec *replayRecorder
+	if req.Body != nil && req.Body != http.NoBody && req.GetBody == nil {
+		rec = &replayRecorder{r: req.Body}
+		req = req.Clone(req.Context())
+		req.Body = rec
+	}
+	resp, refused, err := t.forwardAttested(req, host)
+	if !refused {
+		return resp, err
+	}
+	// The router refused the session before forwarding the request, so it is
+	// sent once more, under a new attestation, when its body can be sent again.
+	var body io.ReadCloser
+	switch {
+	case rec != nil:
+		if !rec.complete() {
+			return resp, nil
+		}
+		body = io.NopCloser(bytes.NewReader(rec.buf.Bytes()))
+	case req.GetBody != nil:
+		if body, err = req.GetBody(); err != nil {
+			return resp, nil
+		}
+	}
+	_ = resp.Body.Close()
+	retry := req.Clone(req.Context())
+	if body != nil {
+		retry.Body = body
+	}
+	slog.Info("retrying the request under a new attestation", "mode", t.remote.Mode, "remote", t.remote.Remote)
+	resp, _, err = t.forwardAttested(retry, host)
+	return resp, err
+}
+
+// maxReplayBody is the largest request body kept so a request the router
+// refuses before forwarding can be sent again.
+const maxReplayBody = 1 << 20
+
+// replayRecorder keeps what is read from r, up to maxReplayBody bytes.
+type replayRecorder struct {
+	r        io.ReadCloser
+	buf      bytes.Buffer
+	eof      bool
+	overflow bool
+}
+
+func (c *replayRecorder) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if c.buf.Len()+n > maxReplayBody {
+		c.overflow = true
+	} else {
+		c.buf.Write(p[:n])
+	}
+	if err == io.EOF {
+		c.eof = true
+	}
+	return n, err
+}
+
+func (c *replayRecorder) Close() error { return c.r.Close() }
+
+// complete reports whether the whole body was read and kept.
+func (c *replayRecorder) complete() bool { return c.eof && !c.overflow }
+
+// forwardAttested forwards req under the current verdict. refused reports a
+// 503 by which the router refused the attested session before forwarding:
+// the verdict is dropped and resp is that 503.
+func (t *h3Transport) forwardAttested(req *http.Request, host string) (resp *http.Response, refused bool, err error) {
 	leaf, expect, err := t.verdict(req.Context())
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", host, err)
+		return nil, false, fmt.Errorf("%s: %w", host, err)
 	}
 	if leaf == ([32]byte{}) {
 		// Unreachable via either branch above, and deliberately fatal rather
 		// than defensive: forwarding without a decided pin is the one thing
 		// this path must never do.
-		return nil, fmt.Errorf("attestation binding for %s: no attested leaf to pin the forwarding handshake to", host)
+		return nil, false, fmt.Errorf("attestation binding for %s: no attested leaf to pin the forwarding handshake to", host)
 	}
 
 	// Forward over a transport pinned to THIS request's decided leaf (HTTP/1.1
@@ -434,9 +504,9 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 	if expect != nil && expect.Route != "" {
 		out.Header.Set(expectRouteHeader, expect.Route)
 	}
-	resp, err := t.transportFor(leaf).RoundTrip(out)
+	resp, err = t.transportFor(leaf).RoundTrip(out)
 	if err != nil || resp == nil {
-		return resp, err
+		return resp, false, err
 	}
 
 	// Pin: the serving connection must present the exact attested leaf. A
@@ -450,10 +520,10 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 		t.dropPinned(leaf)
 		slog.Warn("upstream TLS leaf changed since attestation; dropping response",
 			"mode", t.remote.Mode, "url", req.URL.String())
-		return nil, fmt.Errorf("attestation binding broken for %s: upstream TLS leaf changed (re-attest required)", host)
+		return nil, false, fmt.Errorf("attestation binding broken for %s: upstream TLS leaf changed (re-attest required)", host)
 	}
 	if expect == nil || resp.StatusCode != http.StatusServiceUnavailable {
-		return resp, nil
+		return resp, false, nil
 	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 64))
 	resp.Body = struct {
@@ -463,19 +533,21 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 	switch code := string(bytes.TrimSpace(head)); code {
 	case routerDigestChanged, routeDigestChanged, bindingExpired:
 		// The router renewed, applied another route manifest, or lapsed this
-		// connection's binding: the next request re-attests. A refusal of a
-		// verdict already replaced leaves the new one alone.
+		// connection's binding, and forwarded nothing: the next request
+		// re-attests. A refusal of a verdict already replaced leaves the new
+		// one alone.
+		refused = true
 		if !t.cache.InvalidateVerdict(t.remoteKey, expect) {
 			break
 		}
 		t.dropPinned(leaf)
-		slog.Info("router refused the attested session; re-attesting on the next request",
+		slog.Info("router refused the attested session; re-attesting",
 			"mode", t.remote.Mode, "remote", t.remote.Remote, "code", code)
 	case routesStale:
 		// Attesting again cannot help while the route manifest is stale.
 		t.logStale(expect)
 	}
-	return resp, nil
+	return resp, refused, nil
 }
 
 func (t *h3Transport) logStale(expect *verifier.Expect) {

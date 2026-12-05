@@ -89,14 +89,22 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   attested key — refuses the handshake and forces re-attestation. The daemon reuses a
   passing verdict for one minute, and never past the serving leaf's expiry: new upstream
   connections in that window are admitted only if they present the same leaf, and the
-  first request after it re-attests. A failed attestation is kept for the same minute.
+  first request after it re-attests. A failed attestation is kept for one second, then
+  two, four and so on, doubling with each failure in a row up to that minute: a router
+  whose chain or certificate is moving usually passes again within seconds. After a
+  failure, a `--ta-images` remote reads the Trust Authority's evidence again. The
+  attester retries a 429 or 503 from the router at most twice, after `Retry-After`
+  (or one second), unless it asks for more than five seconds.
   Forwarded requests carry the stamp's allowlist digest in `X-C8s-Expect-Allowlist` and
   the attested route digest in `X-C8s-Expect-Route`; a 503 `router_digest_changed` from a
   renewed c8s router ([confidential-kubernetes#1489](https://github.com/confidential-dot-ai/confidential-kubernetes/issues/1489))
   or `route_digest_changed` after a route manifest change
   ([confidential-kubernetes#1507](https://github.com/confidential-dot-ai/confidential-kubernetes/issues/1507))
   drops the verdict, so the next request re-attests. So does a 503
-  `binding_expired`, sent when the router's binding of the attested connection lapsed. A 503
+  `binding_expired`, sent when the router's binding of the attested connection lapsed.
+  The router forwards nothing with these codes, so the daemon sends the request once more
+  under a new attestation when it can send the body again (no body, or one of at most
+  1 MiB that was read whole); otherwise the 503 is passed through. A 503
   `routes_stale` means the ingress's route manifest is stale and it refuses new attested
   sessions; attesting again does not help, so the verdict is kept, the response is passed
   through, and the daemon logs the code once per verdict. Attestation itself fails with
@@ -342,8 +350,8 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     `Host`, so the remote URL needs a DNS name the manifest routes, not an IP address.
     This check makes the remote depend on the publication: when it fails (404, any other
     error status, a digest no fetch reconciles, or a revision below the floor), the
-    proxy refuses traffic for that remote until the re-attestation interval (one
-    minute) has passed. Route changes on several replicas can cause such a window.
+    proxy refuses traffic for that remote until the failed attestation expires (one
+    second at first, see above). Route changes on several replicas can cause such a window.
     `--route-digest` and `--route-operator-key` are mutually exclusive. With
     neither, `--operator-pkey` is also the route operator key when the remote URL has a
     DNS name: on a c8s server node the RTMR[3] launch key must equal the key the router

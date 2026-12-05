@@ -158,7 +158,7 @@ func TestAttestLBRouteOperatorKeys(t *testing.T) {
 		{name: "mismatch, then the same manifest", attested: m13, responses: []string{sign(m12), sign(m12)}, wantErr: "revisions 12 and 12", wantFetches: 4},
 		{name: "mismatch, then a lower revision", attested: m12, responses: []string{sign(m13), sign(m12)}, wantRevision: 12, wantFetches: 2},
 		{name: "mismatch, then a higher revision that also mismatches", attested: m14, responses: []string{sign(m12), sign(m13)}, wantErr: "route digest mismatch", wantFetches: 4},
-		{name: "mismatch, then a failed re-fetch", attested: m13, responses: []string{sign(m12), "503"}, wantErr: "the re-fetch failed: GET /.well-known/c8s/routes returned 503: refused; after attesting again on new connections: attest-lb: GET /.well-known/c8s/routes returned 503", wantFetches: 3},
+		{name: "mismatch, then a failed re-fetch", attested: m13, responses: []string{sign(m12), "502"}, wantErr: "the re-fetch failed: GET /.well-known/c8s/routes returned 502: refused; after attesting again on new connections: attest-lb: GET /.well-known/c8s/routes returned 502", wantFetches: 3},
 		{name: "publication off", attested: m12, responses: []string{"404"}, wantErr: "returned 404", wantFetches: 1},
 		{name: "publication error", attested: m12, responses: []string{"500"}, wantErr: "returned 500", wantFetches: 1},
 		{name: "malformed envelope", attested: m12, responses: []string{`{"manifest":"e30="}`}, wantErr: "route envelope", wantFetches: 1},

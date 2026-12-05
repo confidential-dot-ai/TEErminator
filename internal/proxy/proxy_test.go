@@ -827,7 +827,7 @@ func TestForwardingPinSurvivesCacheInvalidation(t *testing.T) {
 func TestAttestDialsPerAttestation(t *testing.T) {
 	var dials atomic.Int32
 	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "try later", http.StatusServiceUnavailable)
+		http.Error(w, "try later", http.StatusBadGateway)
 	}))
 	backend.Config.ConnState = func(_ net.Conn, s http.ConnState) {
 		if s == http.StateNew {
@@ -851,8 +851,8 @@ func TestAttestDialsPerAttestation(t *testing.T) {
 	defer func() { _ = tr.Close() }()
 
 	for range 2 {
-		if _, err := tr.ea.Attest(context.Background()); err == nil || !strings.Contains(err.Error(), "returned 503") {
-			t.Fatalf("Attest() = %v, want the endpoint's 503", err)
+		if _, err := tr.ea.Attest(context.Background()); err == nil || !strings.Contains(err.Error(), "returned 502") {
+			t.Fatalf("Attest() = %v, want the endpoint's 502", err)
 		}
 	}
 	if got := dials.Load(); got != 2 {
@@ -1153,8 +1153,9 @@ func (b *syncBuffer) String() string {
 }
 
 // TestRouterRefusals: a 503 whose body is exactly router_digest_changed,
-// route_digest_changed or binding_expired drops the verdict so the next
-// request re-attests; routes_stale keeps it and is logged once per verdict;
+// route_digest_changed or binding_expired drops the verdict, and the request
+// is sent once more under a new attestation, so two refused requests attest
+// four times; routes_stale keeps the verdict and is logged once per verdict;
 // any other response leaves the verdict alone.
 func TestRouterRefusals(t *testing.T) {
 	tests := []struct {
@@ -1164,9 +1165,9 @@ func TestRouterRefusals(t *testing.T) {
 		wantAttests  int32
 		wantStaleLog int
 	}{
-		{"router digest changed", http.StatusServiceUnavailable, routerDigestChanged, 3, 0},
-		{"route digest changed", http.StatusServiceUnavailable, routeDigestChanged, 3, 0},
-		{"binding expired", http.StatusServiceUnavailable, bindingExpired, 3, 0},
+		{"router digest changed", http.StatusServiceUnavailable, routerDigestChanged, 5, 0},
+		{"route digest changed", http.StatusServiceUnavailable, routeDigestChanged, 5, 0},
+		{"binding expired", http.StatusServiceUnavailable, bindingExpired, 5, 0},
 		{"routes stale", http.StatusServiceUnavailable, routesStale, 1, 1},
 		{"unrelated 503", http.StatusServiceUnavailable, "sessions_busy", 1, 0},
 		{"code with suffix", http.StatusServiceUnavailable, bindingExpired + ": soon", 1, 0},
@@ -1220,6 +1221,105 @@ func TestRouterRefusals(t *testing.T) {
 				t.Errorf("routes_stale log lines = %d, want %d", got, tc.wantStaleLog)
 			}
 		})
+	}
+}
+
+// TestRefusedRequestIsRetried: a request the router refuses before forwarding
+// is sent once more under a new attestation, with its body, unless the body
+// cannot be sent again; nothing of the body is read before an attestation.
+func TestRefusedRequestIsRetried(t *testing.T) {
+	big := strings.Repeat("x", maxReplayBody+1)
+	for _, tc := range []struct {
+		name       string
+		body       func() io.Reader // nil for none
+		getBody    bool
+		wantStatus int
+		wantAttest int32
+	}{
+		{name: "no body", wantStatus: http.StatusOK, wantAttest: 2},
+		{name: "streamed body", body: func() io.Reader { return io.NopCloser(strings.NewReader("prompt")) }, wantStatus: http.StatusOK, wantAttest: 2},
+		{name: "GetBody", body: func() io.Reader { return strings.NewReader("prompt") }, getBody: true, wantStatus: http.StatusOK, wantAttest: 2},
+		{name: "body too large to keep", body: func() io.Reader { return io.NopCloser(strings.NewReader(big)) }, wantStatus: http.StatusServiceUnavailable, wantAttest: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refused atomic.Bool
+			var bodies sync.Map
+			backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				if refused.CompareAndSwap(false, true) {
+					http.Error(w, routerDigestChanged, http.StatusServiceUnavailable)
+					return
+				}
+				bodies.Store(string(b), true)
+				fmt.Fprint(w, "ok")
+			}))
+			defer backend.Close()
+			tr, a := refusalTransport(t, backend, nil, strings.Repeat("ab", 32))
+			var body io.Reader
+			if tc.body != nil {
+				body = tc.body()
+			}
+			req, _ := http.NewRequest("POST", backend.URL, body)
+			if !tc.getBody {
+				req.GetBody = nil
+			}
+			resp, err := tr.RoundTrip(req)
+			if err != nil {
+				t.Fatalf("RoundTrip() = %v", err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tc.wantStatus || a.calls.Load() != tc.wantAttest {
+				t.Fatalf("status %d after %d attestations, want %d after %d", resp.StatusCode, a.calls.Load(), tc.wantStatus, tc.wantAttest)
+			}
+			if tc.wantStatus == http.StatusOK && tc.body != nil {
+				if _, ok := bodies.Load("prompt"); !ok {
+					t.Errorf("the retried request did not carry the body")
+				}
+			}
+		})
+	}
+}
+
+// failingAttester fails its first fails attestations, then passes like a.
+type failingAttester struct {
+	*stampAttester
+	fails int32
+}
+
+func (f *failingAttester) Attest(ctx context.Context) (*verifier.SessionVerdict, error) {
+	if f.calls.Load() < f.fails {
+		f.calls.Add(1)
+		return nil, errors.New("the published chain does not name the leaf's policy yet")
+	}
+	return f.stampAttester.Attest(ctx)
+}
+
+// TestFailedAttestationRetriedSoon: a failed attestation refuses requests for
+// one second, not the whole re-attestation interval.
+func TestFailedAttestationRetriedSoon(t *testing.T) {
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer backend.Close()
+	tr, a := refusalTransport(t, backend, nil, "")
+	tr.ea = &failingAttester{stampAttester: a, fails: 1}
+	get := func() error {
+		req, _ := http.NewRequest("GET", backend.URL, nil)
+		resp, err := tr.RoundTrip(req)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		return err
+	}
+	if err := get(); err == nil {
+		t.Fatal("the request after a failed attestation was forwarded")
+	}
+	if err := get(); err == nil || !strings.Contains(err.Error(), "previously failed") {
+		t.Fatalf("an immediate second request = %v, want the cached failure", err)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if err := get(); err != nil {
+		t.Fatalf("a request after the backoff = %v, want it forwarded under a new attestation", err)
 	}
 }
 

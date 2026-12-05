@@ -269,6 +269,28 @@ func TestTAImagesDerivesPins(t *testing.T) {
 	}
 }
 
+// TestTAImagesRereadsEvidenceAfterFailure: after a failed attestation the
+// next one reads the Trust Authority's evidence again, as the router may have
+// moved to a mesh CA the kept evidence does not bind.
+func TestTAImagesRereadsEvidenceAfterFailure(t *testing.T) {
+	f := newTAFixture(t)
+	f.stubVerifier(t)
+	ea := newLBAttester(t, f.serve(t), taImagesRemote(t, taMRTD, &f.operator.PublicKey), nil)
+	if _, err := ea.Attest(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.append(t, cdschain.TypeRoutes, cdschain.Routes{Manifest: []byte("another route manifest")})
+	f.attestHead(t)
+	for range 2 {
+		if _, err := ea.Attest(t.Context()); err == nil {
+			t.Fatal("Attest() after a new routes entry passed")
+		}
+	}
+	if f.evidenceReads != 2 {
+		t.Errorf("evidence read %d times, want once more after the first failure", f.evidenceReads)
+	}
+}
+
 // An explicit tdx_tcb_status holds both the Trust Authority's and the
 // router's quote.
 func TestTAImagesTDXTCBStatus(t *testing.T) {
