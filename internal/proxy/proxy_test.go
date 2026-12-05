@@ -537,7 +537,6 @@ func TestPerRemoteAttestationMethods(t *testing.T) {
 		{"none forwards", config.AttestNone, false, true},
 		{"attest fails closed without valid attestation", config.AttestEndpoint, true, true},
 		{"ta-cert (unimplemented) blocks before forwarding", config.AttestTACert, true, false},
-		{"cds-cert (unimplemented) blocks before forwarding", config.AttestCDSCert, true, false},
 	}
 
 	for _, tc := range cases {
@@ -567,8 +566,10 @@ func TestPerRemoteAttestationMethods(t *testing.T) {
 // silently forwarding unverified.
 func TestUnknownAttestationModeRejected(t *testing.T) {
 	target, _ := url.Parse("https://example.com")
-	if _, err := newH3Transport(target, Options{Remote: config.Remote{Mode: "bogus-mode"}}); err == nil {
-		t.Fatal("expected an error for an unrecognised attestation mode")
+	for _, mode := range []config.AttestMode{"bogus-mode", "cds-cert"} {
+		if _, err := newH3Transport(target, Options{Remote: config.Remote{Mode: mode}}); err == nil {
+			t.Fatalf("mode %q: expected an error for an unrecognised attestation mode", mode)
+		}
 	}
 }
 

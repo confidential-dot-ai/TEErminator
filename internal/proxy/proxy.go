@@ -292,9 +292,9 @@ func newH3Transport(target *url.URL, opts Options) (*h3Transport, error) {
 
 		// The first handshake captures the serving leaf before its attested mode
 		// is known. No application bytes flow before verification. The verifier
-		// then requires a mesh-CA chain in cds mode, or WebPKI name and chain
-		// validation in acme mode, and binds the exact serving-leaf DER into
-		// fresh hardware evidence (roundTripEndpoint).
+		// then requires a mesh-CA chain in ta front-door mode, or WebPKI name
+		// and chain validation in acme mode, and binds the exact serving-leaf
+		// DER into fresh hardware evidence (roundTripEndpoint).
 		// Forwarding handshakes additionally carry the decided leaf pin
 		// (transportFor). WebPKI/system-pool verification stays in force for
 		// every mode not gated by an attest-lb verdict.
@@ -319,7 +319,7 @@ func newH3Transport(target *url.URL, opts Options) (*h3Transport, error) {
 		if err != nil {
 			return nil, err
 		}
-	case config.AttestTACert, config.AttestCDSCert:
+	case config.AttestTACert:
 		// Recognised but not yet implemented: block every request rather than
 		// forwarding it to an unverified backend.
 		blocked = fmt.Errorf("%w: %s (use the c8s-verify-js browser client for this flow today)",

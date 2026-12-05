@@ -232,7 +232,7 @@ func TestRemoteKey(t *testing.T) {
 		"different host": RemoteKey("other.example:443", base, nil, nil),
 		"different mode": func() string {
 			r := base
-			r.Mode = config.AttestCDSCert
+			r.Mode = config.AttestTACert
 			return RemoteKey("lb.example:443", r, nil, nil)
 		}(),
 		"different measurements": func() string {
