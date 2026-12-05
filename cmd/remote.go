@@ -221,6 +221,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		trustKeyFiles []string
 		taImages      string
 		operatorKeys  string
+		verifiedOnly  bool
 	)
 
 	cmd := &cobra.Command{
@@ -267,6 +268,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				{"--trust-operator-key", strings.Join(trustKeyFiles, ",")},
 				{"--ta-images", taImages},
 				{"--operator-keys", operatorKeys},
+				{"--require-verified", map[bool]string{true: "true"}[verifiedOnly]},
 			}); err != nil {
 				return err
 			}
@@ -394,6 +396,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TrustOperatorKeys:  trustOperatorKeys,
 				TAImages:           taImagesStored,
 				OperatorKeys:       operatorKeyBundle,
+				RequireVerified:    verifiedOnly,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := cfg.AddRemote(r); err != nil {
@@ -436,6 +439,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.BoolVar(&trustOperator, "trust-operator", false, "accept every policy in the node's replayed history, and the one the mesh leaf was issued under, only when the Trust Authority (CDS) stores its document with a write token signed under --trust-operator-key: each one is fetched from /allowlist/objects/sha256/<hex>, re-hashed, and its token verified. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=) and --trust-operator-key; excludes --pin-policy")
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
+	f.BoolVar(&verifiedOnly, "require-verified", false, "refuse to forward when the verdict is Partial (a passing attestation that leaves a property unproven), as when it fails")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
 	return cmd
 }

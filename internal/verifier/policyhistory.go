@@ -152,6 +152,8 @@ func (e *EndpointAttester) judgePolicyHistory(ctx context.Context, v *SessionVer
 		if len(history) > 0 {
 			v.PolicyCheck = PolicyUnchecked
 			v.demote(fmt.Sprintf("the node's policy history: RTMR[3] replayed %d measured policies, but none was judged (set pinned_policies or trust_operator)", len(history)))
+		} else {
+			v.demote("the node's policy history: nothing proves which policies the node enforced, as no RTMR[3] seed is pinned or the node measures none (pin one with expected_rtmr3 or operator_pubkey_path, and set pinned_policies or trust_operator)")
 		}
 		return nil
 	}

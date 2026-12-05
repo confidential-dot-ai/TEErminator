@@ -149,6 +149,7 @@ func TestAttestLBPolicyHistory(t *testing.T) {
 		wantPartial string // substring of NotProven; empty wants a full verdict
 	}{
 		{name: "unjudged history is partial", remote: node.remote(t), wantCheck: PolicyUnchecked, wantPartial: "none was judged"},
+		{name: "empty history is partial", remote: node.remote(t), rtmr3: hex.EncodeToString(node.seed[:]), specific: true, wantPartial: "nothing proves which policies"},
 		{name: "pinned digests", remote: pin(node.remote(t), node.history...), specific: true, wantCheck: PolicyPinned},
 		{name: "pinned file and digest", remote: pin(node.remote(t), pinnedFile, leaf), specific: true, wantCheck: PolicyPinned},
 		{name: "pinned without a mesh CA pin is partial", remote: pin(node.remote(t), node.history...), wantCheck: PolicyPinned, wantPartial: "CA-vouched"},

@@ -13,7 +13,8 @@ unattested remotes are probed for reachability, and modes the proxy cannot
 enforce yet report `Failed`. An attest-lb verdict that passed but leaves a property
 unproven, such as a policy history nothing judged, reports `Partial` and names what is
 not proven; the proxy still forwards to it, and logs `partial` and `not_proven` on
-every attestation. Details (the verified measurement, workload name,
+every attestation. `remote add --require-verified` (config key `require_verified`)
+makes the proxy refuse to forward on a `Partial` verdict, as on a failed one. Details (the verified measurement, workload name,
 trust mode, route digest and how it was checked, or the failure reason) are printed below the table, and results
 are persisted so `remote ls` shows the last checked status. `status` exits non-zero
 when any remote is `Failed`, so scripts and CI can rely on its exit code.
@@ -189,7 +190,9 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     its matched-workload stamp names. That stamp is CA-vouched, so the verdict stays
     `Partial` unless the mesh CA is pinned (`certs add`, a specific-cluster verdict), and
     a leaf without a stamp leaves it `Partial` too. With neither check, a non-empty
-    history is accepted and the verdict is `Partial`. `status` prints the check as
+    history is accepted and the verdict is `Partial`, and so is an empty one: without an
+RTMR[3] seed, or on a node that measures no policy, nothing proves what it enforced.
+`status` prints the check as
     `policy history pinned`, `operator-signed` or `unchecked`.
 
     A C8s release publishes the allowlist seed of each CPU TEE as
