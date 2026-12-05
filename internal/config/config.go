@@ -180,6 +180,16 @@ type Remote struct {
 	// TrustOperatorKeys holds the PEM ECDSA public keys TrustOperator accepts
 	// signatures from, one PUBLIC KEY block per entry.
 	TrustOperatorKeys []string `json:"trust_operator_keys,omitempty"`
+	// TAImages points at a measurements config of the Trust Authority images
+	// the client accepts. The mesh CA, node images, allowlist, route digest
+	// and accepted policy history are then derived on every attestation from
+	// the chain and Trust Authority evidence the router publishes, so the
+	// pins they replace are refused beside it. attest-lb only.
+	TAImages string `json:"ta_images,omitempty"`
+	// OperatorKeys holds the PEM ECDSA public keys of the operator whose
+	// cluster a ta_images remote accepts, one PUBLIC KEY block per entry: the
+	// chain's genesis must be signed by one of them. Required by TAImages.
+	OperatorKeys []string `json:"operator_keys,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.

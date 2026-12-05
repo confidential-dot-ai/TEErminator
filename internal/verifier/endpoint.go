@@ -31,6 +31,7 @@ import (
 	"github.com/confidential-dot-ai/attestation-go/attestation/tdx"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teeverify"
+	"github.com/confidential-dot-ai/attestation-go/remote"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
 )
 
@@ -45,7 +46,7 @@ var ErrNotImplemented = errors.New("attestation flow not implemented")
 // leaf DER observed on this very connection, and the LB's mesh leaf and issuing
 // mesh CA into report_data, and the mesh leaf key proves possession over the
 // same transcript. The mesh CA is thereby DERIVED from the hardware-committed
-// response — no out-of-band CA file is required. In cds mode, the serving leaf
+// response — no out-of-band CA file is required. In ta mode, the serving leaf
 // chains to that mesh CA. In acme mode, the serving leaf must pass WebPKI name
 // and chain validation. In both modes, fresh hardware evidence binds the exact
 // serving certificate observed on the connection.
@@ -63,7 +64,7 @@ const attestLBVersion = "c8s/attest-lb/v1"
 // These are the only front-door modes that keep the serving key in the TEE.
 // A webpki key is host-visible and is valid for attest-pq only.
 const (
-	frontDoorModeCDS    = "cds"
+	frontDoorModeTA     = "ta"
 	frontDoorModeWebPKI = "webpki"
 	frontDoorModeACME   = "acme"
 )
@@ -79,7 +80,9 @@ const notBeforeSkew = 5 * time.Minute
 
 // Trust modes a verdict can carry: deployment-class means the
 // mesh CA was derived from the hardware-committed response; specific-cluster
-// means it additionally byte-equals an operator-pinned CA (`certs add`).
+// means it additionally byte-equals an operator-held anchor: a CA pinned with
+// `certs add`, or for a ta_images remote the CA its Trust Authority's evidence
+// binds on a chain whose genesis a pinned operator key signed.
 const (
 	TrustDeploymentClass = "deployment-class"
 	TrustSpecificCluster = "specific-cluster"
@@ -205,7 +208,7 @@ type attestationBundle struct {
 	Platform      string          `json:"platform"`
 	Nonce         string          `json:"nonce"`
 	Evidence      json.RawMessage `json:"evidence"`
-	CDSCertPEM    string          `json:"cds_cert_pem"`
+	TACertPEM     string          `json:"ta_cert_pem"`
 	FrontDoorMode string          `json:"front_door_mode"`
 	IdentityProof identityProof   `json:"identity_proof"`
 	RouteDigest   string          `json:"route_digest"`
@@ -233,6 +236,8 @@ type EndpointAttester struct {
 	// signed caches the policy documents verified under the remote's
 	// trust_operator_keys.
 	signed signedPolicies
+	// published is a ta_images remote's chain and Trust Authority evidence.
+	published publishedState
 }
 
 // NewEndpointAttester builds an endpoint attester.
@@ -306,15 +311,37 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	// manifest is re-read per attestation so an updated file takes effect (the
 	// verdict-cache key hashes its content, so a change also invalidates any
 	// cached verdict).
-	pins, err := loadPlatformPins(e.remote)
+	r, pinnedCAs := e.remote, e.pinnedCAs
+	pins, err := loadPlatformPins(r)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: %w", err)
 	}
-	routeKeys, err := routeCheck(e.remote)
+	// A ta_images remote takes the mesh CA, node images, allowlist, route
+	// digest and policy history from the chain instead of from its own pins.
+	var derived *derivedPins
+	if r.TAImages != "" {
+		if derived, err = e.derivePins(ctx, pins); err != nil {
+			return nil, fmt.Errorf("attest-lb: %w", err)
+		}
+		pins.nodes = derived.nodes.Images
+		if derived.nodes.Family == teetypes.FamilyTDX && len(pins.tdxTCBStatuses) == 0 {
+			pins.tdxTCBStatuses = defaultTDXTCBStatuses
+		}
+		// derivePins returned the CA only after the genesis verified under a
+		// pinned operator key, so it is an operator-held anchor. A CA pinned
+		// with certs add must still name it.
+		if len(pinnedCAs) > 0 && !slices.ContainsFunc(pinnedCAs, derived.ca.Equal) {
+			return nil, errors.New("attest-lb: the Trust Authority's mesh CA is none of the CAs pinned with certs add")
+		}
+		pinnedCAs = []*x509.Certificate{derived.ca}
+		r.RouteDigests = []string{derived.routeDigest}
+		r.PinnedPolicies = derived.policies
+	}
+	routeKeys, err := routeCheck(r)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: configuration error: %w", err)
 	}
-	history, err := loadHistoryPolicy(e.remote)
+	history, err := loadHistoryPolicy(r)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: configuration error: %w", err)
 	}
@@ -379,7 +406,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		return nil, fmt.Errorf("attest-lb: nonce mismatch (LB echoed %q)", bundle.Nonce)
 	}
 	if !isTEEFrontDoorMode(bundle.FrontDoorMode) {
-		return nil, fmt.Errorf("attest-lb: unsupported front_door_mode %q (want %q or %q; %q is attest-pq-only)", bundle.FrontDoorMode, frontDoorModeCDS, frontDoorModeACME, frontDoorModeWebPKI)
+		return nil, fmt.Errorf("attest-lb: unsupported front_door_mode %q (want %q or %q; %q is attest-pq-only)", bundle.FrontDoorMode, frontDoorModeTA, frontDoorModeACME, frontDoorModeWebPKI)
 	}
 	// The served digest is read, not trusted: the transcript commits it, so a
 	// forged value fails the evidence check below.
@@ -393,7 +420,10 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 
 	// (c) Served chain: first block is the mesh leaf; the committed CA is
 	// selected among the remaining blocks by the proof's mesh_ca_sha256.
-	meshLeaf, servedCAs, err := parseCDSCertPEM(bundle.CDSCertPEM)
+	if bundle.TACertPEM == "" {
+		return nil, fmt.Errorf("attest-lb: bundle carries no ta_cert_pem; upgrade the front door to C8s v0.109 or later")
+	}
+	meshLeaf, servedCAs, err := parseTACertPEM(bundle.TACertPEM)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: %w", err)
 	}
@@ -445,15 +475,15 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 
 	// (h) The serving-certificate trust rule depends on the front-door mode.
-	// A cds leaf is issued by the mesh CA. An ACME leaf is issued by WebPKI,
+	// A ta leaf is issued by the mesh CA. An ACME leaf is issued by WebPKI,
 	// while the fresh hardware evidence above binds its exact DER to this session.
 	switch bundle.FrontDoorMode {
-	case frontDoorModeCDS:
+	case frontDoorModeTA:
 		if err := verifyDirectChain(servingLeaf, committedCA, now); err != nil {
 			return nil, fmt.Errorf("attest-lb: serving leaf: %w", err)
 		}
 	case frontDoorModeACME:
-		serverName := e.remote.ServerName
+		serverName := r.ServerName
 		if serverName == "" {
 			serverName = e.attestURL.Hostname()
 		}
@@ -469,8 +499,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	// not consulted at all — the launch digest is compared byte-exactly against
 	// the manifest's MRTD in pins.enforce, alongside the RTMR[1]/[2] registers
 	// of the same build tuple.
-	if pins.image == nil {
-		if err := checkMeasurement(measurement, e.remote.Measurements); err != nil {
+	if pins.image == nil && pins.nodes == nil {
+		if err := checkMeasurement(measurement, r.Measurements); err != nil {
 			return nil, err
 		}
 	}
@@ -505,7 +535,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	if v.SandboxID, err = sandboxIDFromCert(meshLeaf); err != nil {
 		return nil, fmt.Errorf("attest-lb: sandbox ID: %w", err)
 	}
-	if want := e.remote.SandboxID; want != "" && v.SandboxID != want {
+	if want := r.SandboxID; want != "" && v.SandboxID != want {
 		if v.SandboxID == "" {
 			return nil, fmt.Errorf("attest-lb: sandbox ID pin %q set but the mesh leaf carries no sandbox ID", want)
 		}
@@ -514,11 +544,20 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	if v.ComponentSet, err = componentSetFromCert(meshLeaf); err != nil {
 		return nil, fmt.Errorf("attest-lb: component set: %w", err)
 	}
-	if err := checkComponentSetPins(v.ComponentSet, e.remote.ComponentSets); err != nil {
+	if err := checkComponentSetPins(v.ComponentSet, r.ComponentSets); err != nil {
 		return nil, fmt.Errorf("attest-lb: %w", err)
 	}
-	if e.remote.WorkloadName != "" || e.remote.AllowlistPath != "" {
-		if err := e.checkWorkloadPolicy(stamp, v.ComponentSet); err != nil {
+	allowlist, allowlistSource := []byte(nil), r.AllowlistPath
+	if derived != nil {
+		allowlist, allowlistSource = derived.allowlist, "from the chain"
+	} else if allowlistSource != "" {
+		if allowlist, err = readPinnedAllowlist(allowlistSource); err != nil {
+			return nil, fmt.Errorf("attest-lb: workload policy: %w", err)
+		}
+	}
+	// A ta_images remote always holds the stamp to the chain's allowlist.
+	if derived != nil || r.WorkloadName != "" || allowlist != nil {
+		if err := checkWorkloadPolicy(stamp, v.ComponentSet, r.WorkloadName, allowlist, allowlistSource); err != nil {
 			return nil, fmt.Errorf("attest-lb: %w", err)
 		}
 		v.WorkloadName = stamp.Name
@@ -527,11 +566,14 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 
 	// An operator CA pin upgrades the derived-CA verdict to specific-cluster
 	// when the committed CA byte-equals it.
-	for _, pinned := range e.pinnedCAs {
+	for _, pinned := range pinnedCAs {
 		if bytes.Equal(pinned.Raw, committedCA.Raw) {
 			v.TrustMode = TrustSpecificCluster
 			break
 		}
+	}
+	if derived != nil && v.TrustMode != TrustSpecificCluster {
+		return nil, errors.New("attest-lb: the router's mesh CA is not the one the Trust Authority's evidence binds")
 	}
 
 	// TDX completeness rule: MRTD (the only register the launch-digest
@@ -563,8 +605,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 			return nil, fmt.Errorf("attest-lb: %w", err)
 		}
 		v.RouteCheck, v.RouteRevision = RouteOperatorSigned, s.Manifest.Revision
-	case len(e.remote.RouteDigests) > 0:
-		if err := checkRouteDigest(bundle.RouteDigest, e.remote.RouteDigests); err != nil {
+	case len(r.RouteDigests) > 0:
+		if err := checkRouteDigest(bundle.RouteDigest, r.RouteDigests); err != nil {
 			return nil, fmt.Errorf("attest-lb: %w", err)
 		}
 		v.RouteCheck = RoutePinned
@@ -650,12 +692,17 @@ func (p platformPins) enforce(platform teetypes.PlatformType, res *teetypes.Veri
 			}
 		}
 	}
+	if p.nodes != nil {
+		if err := enforceNodes(res, p.nodes, platform, measured, v); err != nil {
+			return err
+		}
+	}
 	// attestation-go compared the binding; requiring its report keeps the
 	// verdict fail-closed if the parameter is ever not applied.
 	if p.initData != nil && (res.InitDataMatch == nil || !*res.InitDataMatch) {
 		return fmt.Errorf("cannot enforce the init-data pin: the verifier reported no init-data match")
 	}
-	if p.rtmr3 == nil && len(measured) > 0 {
+	if p.rtmr3 == nil && p.nodes == nil && len(measured) > 0 {
 		v.addWarning(fmt.Sprintf("the evidence lists %d measured policies, but no RTMR[3] seed is pinned (operator_pubkey_path or expected_rtmr3), so they were not replayed or judged", len(measured)))
 	}
 	if p.rtmr3 != nil {
@@ -723,6 +770,31 @@ func replayRTMR3(res *teetypes.VerificationResult, seed [RegisterSize]byte, meas
 		}
 		reg = runtimemeasure.Extend(reg, runtimemeasure.Event(measured[n]))
 	}
+}
+
+// enforceNodes requires the evidence to match one of nodes whole, and records
+// the prefix of measured RTMR[3] proves on top of that image's launch binding:
+// an approver key's seed, or SHA-384(0x00*48 || launch_file_digest) as the
+// guest initrd extends it.
+func enforceNodes(res *teetypes.VerificationResult, nodes []remote.ImagePin, platform teetypes.PlatformType, measured []string, v *SessionVerdict) error {
+	if len(measured) > maxMeasuredPolicies {
+		return fmt.Errorf("the bundle lists %d measured policies, more than %d", len(measured), maxMeasuredPolicies)
+	}
+	var proven []string
+	images := slices.Clone(nodes)
+	for i, img := range images {
+		if img.Anchor != nil || (img.LaunchFileDigest != nil && !img.LaunchFileInInitData) {
+			images[i].AcceptExtension = func(d string) error {
+				proven = append(proven, d)
+				return nil
+			}
+		}
+	}
+	if err := remote.EnforceImagesWithRuntimeLog(remote.VerifyResponse{Result: *res}, images, platform, measured); err != nil {
+		return fmt.Errorf("the chain's node images: %w", err)
+	}
+	v.MeasuredPolicies = proven
+	return nil
 }
 
 // checkImageMRTD compares the launch digest byte-exactly against the image
@@ -799,7 +871,7 @@ func checkTCBFloor(tcb teetypes.TcbInfo, floor *teetypes.SnpTcb) error {
 // isTEEFrontDoorMode reports whether mode keeps the public serving key inside
 // the TEE. Only these modes can support the attest-lb transport binding.
 func isTEEFrontDoorMode(mode string) bool {
-	return mode == frontDoorModeCDS || mode == frontDoorModeACME
+	return mode == frontDoorModeTA || mode == frontDoorModeACME
 }
 
 // attestLBReportData is the normative attest-lb transcript hash:
@@ -835,9 +907,9 @@ func attestLBReportData(frontDoorMode string, nonce, servingLeafDER, meshLeafDER
 	return out
 }
 
-// parseCDSCertPEM splits cds_cert_pem into the mesh leaf (first block) and the
+// parseTACertPEM splits ta_cert_pem into the mesh leaf (first block) and the
 // remaining served CA candidates.
-func parseCDSCertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certificate, err error) {
+func parseTACertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certificate, err error) {
 	rest := []byte(pemChain)
 	for {
 		var block *pem.Block
@@ -846,11 +918,11 @@ func parseCDSCertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certi
 			break
 		}
 		if block.Type != "CERTIFICATE" {
-			return nil, nil, fmt.Errorf("cds_cert_pem: unexpected %q PEM block", block.Type)
+			return nil, nil, fmt.Errorf("ta_cert_pem: unexpected %q PEM block", block.Type)
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
 		if err != nil {
-			return nil, nil, fmt.Errorf("cds_cert_pem: parse certificate: %w", err)
+			return nil, nil, fmt.Errorf("ta_cert_pem: parse certificate: %w", err)
 		}
 		if leaf == nil {
 			leaf = cert
@@ -859,10 +931,10 @@ func parseCDSCertPEM(pemChain string) (leaf *x509.Certificate, cas []*x509.Certi
 		}
 	}
 	if leaf == nil {
-		return nil, nil, fmt.Errorf("cds_cert_pem contains no certificate")
+		return nil, nil, fmt.Errorf("ta_cert_pem contains no certificate")
 	}
 	if len(cas) == 0 {
-		return nil, nil, fmt.Errorf("cds_cert_pem contains no issuing CA after the mesh leaf")
+		return nil, nil, fmt.Errorf("ta_cert_pem contains no issuing CA after the mesh leaf")
 	}
 	return leaf, cas, nil
 }
@@ -967,34 +1039,31 @@ func checkValidity(cert *x509.Certificate, now time.Time) error {
 // carried by the committed (chain-verified) mesh leaf, fail closed: with a pin
 // set, an absent, mismatched, or unresolvable stamp is an error. stamp is nil
 // when the leaf carries none (a malformed or duplicated one never reaches
-// here — matchedWorkloadFromCert already failed). With a pinned file, the
-// file's components section must also hold set, the leaf's component set.
-func (e *EndpointAttester) checkWorkloadPolicy(stamp *MatchedWorkload, set *ComponentSet) error {
+// here — matchedWorkloadFromCert already failed). workload is the pinned
+// name, "" for none. With a pinned allowlist, raw read from source, its
+// components section must also hold set, the leaf's component set.
+func checkWorkloadPolicy(stamp *MatchedWorkload, set *ComponentSet, workload string, raw []byte, source string) error {
 	if stamp == nil {
 		return fmt.Errorf("workload policy: pin set but the mesh leaf carries no matched-workload stamp")
 	}
-	if e.remote.WorkloadName != "" && stamp.Name != e.remote.WorkloadName {
-		return fmt.Errorf("workload policy: mesh leaf is stamped for workload %q, pinned %q", stamp.Name, e.remote.WorkloadName)
+	if workload != "" && stamp.Name != workload {
+		return fmt.Errorf("workload policy: mesh leaf is stamped for workload %q, pinned %q", stamp.Name, workload)
 	}
-	if e.remote.AllowlistPath != "" {
-		// Hash EXACTLY the file bytes as read — canonical bytes only, never a
+	if raw != nil {
+		// Hash EXACTLY the bytes as read — canonical bytes only, never a
 		// reserialization. This is the same check `allowlist fetch` runs over
 		// the bytes the cluster serves, so both go through checkAllowlistBytes.
-		raw, err := readPinnedAllowlist(e.remote.AllowlistPath)
-		if err != nil {
-			return fmt.Errorf("workload policy: %w", err)
-		}
 		doc, err := checkAllowlistBytes(raw, stamp, time.Now())
 		if err != nil {
 			var mismatch *AllowlistDigestMismatch
 			if errors.As(err, &mismatch) {
 				return fmt.Errorf("workload policy: stamped allowlist digest does not match the pinned allowlist file %s (stamped %s, file %s)",
-					e.remote.AllowlistPath, mismatch.stampedHex(), mismatch.servedHex())
+					source, mismatch.stampedHex(), mismatch.servedHex())
 			}
 			return fmt.Errorf("workload policy: %w", err)
 		}
 		if err := doc.componentSetMismatch(set); err != nil {
-			return fmt.Errorf("workload policy: pinned allowlist file %s: %w", e.remote.AllowlistPath, err)
+			return fmt.Errorf("workload policy: pinned allowlist file %s: %w", source, err)
 		}
 	}
 	return nil

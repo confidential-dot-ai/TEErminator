@@ -80,7 +80,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   serving certificate observed on that very connection** and the bundle's `route_digest`
   (`LP(x)` is the 4-byte big-endian length of `x` followed by `x`); the mesh-leaf key's proof of
   possession over the same transcript; that the mesh leaf chains to the committed mesh
-  CA; and that the serving leaf follows the attested mode's trust rule. In `cds` mode it
+  CA; and that the serving leaf follows the attested mode's trust rule. In `ta` (Trust Authority) mode it
   chains to the mesh CA. In `acme` mode it passes WebPKI chain and hostname validation.
   The verdict is then **pinned to the exact
   serving-leaf DER** (not just its key): a substituted certificate — even one reusing the
@@ -105,7 +105,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   - **Derived CA = deployment-class.** No mesh CA file is needed: the issuing mesh CA is
     committed inside the hardware evidence and derived from the response, yielding a
     *deployment-class* verdict ("an expected measured c8s front door under the policy I
-    pinned"). In `cds` mode, attestation replaces WebPKI trust. In `acme` mode, WebPKI
+    pinned"). In `ta` mode, attestation replaces WebPKI trust. In `acme` mode, WebPKI
     trust and the hardware binding are both required. `certs add` is not required for a
     certificate issued by a public CA.
   - **Pinned CA = specific-cluster.** Adding the cluster's mesh CA with `certs add`
@@ -222,6 +222,43 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     matches only a node whose policy is the seed unchanged: a Trust Authority that adds
     tenant workloads or nodes to the seed serves a different document, which you pin as
     a file or digest.
+  - **Trust Authority images.** `--ta-images <file>` (config key `ta_images`) takes the
+    cluster pins from what the router publishes instead of from files. The file is a
+    measurements config of the Trust Authority images you accept, as
+    `c8s measurements derive` writes it from a release's `ta-guest` manifest. It
+    requires `--operator-keys <pem-bundle>` (config key `operator_keys`): the
+    chain's genesis must be signed by one of these keys. The images
+    say the cluster runs a genuine Trust Authority; the operator key is what makes it
+    your cluster, since anyone can run the public image under a genesis of their own.
+    - The attester reads the Trust Authority's chain from `/.well-known/c8s/log` (the
+      router serves it with route publication on) and verifies it from its genesis.
+      Later attestations apply only the new entries; a chain that does not extend the
+      kept head fails.
+    - It reads `/.well-known/c8s/ca-evidence`. The evidence must name that chain and a
+      head it holds, carry exactly one CA certificate, of the genesis CA key, and verify
+      against an accepted Trust Authority build whose launch digest, RTMR[1] and RTMR[2]
+      equal an image of the file.
+    - Freshness is judged from the evidence's `issued_at`, not from when it was read.
+      The Trust Authority publishes new evidence every 10 minutes. Evidence older than
+      20 minutes is read and verified again at the next attestation, and evidence
+      older than 30 minutes is refused.
+    - Both the Trust Authority's and the router's TDX quote are checked against Intel
+      collateral with the `--tdx-tcb-status` list, or `UpToDate` when it is not set, as
+      `c8s verify --tdx-tcb-status` does. `--min-tcb`, an SEV-SNP floor, is refused.
+    - The router is held to the chain. Its committed mesh CA must be the evidence's
+      certificate. That CA rests on a chain your operator key signed, so the verdict is
+      specific-cluster with no `certs add`; a CA pinned with `certs add` must still be
+      that certificate. The node must match an image of the chain's nodes entry, with
+      its RTMR[3] history replayed from that image's `launch_file_digest`. The route
+      digest must be the chain's routes manifest's.
+    - The accepted policies are always the Trust Authority's seed plus every allowlist
+      of the chain: every policy in the node's history must be one of them. The stamp
+      is held to the newest, the allowlist the cluster serves now (the seed before the
+      first policy entry). This cannot be narrowed: `--allowlist` is refused beside
+      `--ta-images`, and `allowlist fetch --pin` exits with an error on such a remote.
+    - It refuses `--measurements`, `--image-manifest`, `--rtmr`, `--expected-rtmr3`,
+      `--operator-pkey`, `--allowlist`, `--route-digest`, `--route-operator-key`,
+      `--pin-policy`, `--trust-operator` and `--min-tcb`.
   - **Init data.** `--init-data <hex>` (config key `init_data_digest`) requires the
     evidence to commit exactly this SHA-256 of the init-data document: SNP `HOST_DATA`,
     TDX `MR_CONFIG_ID`, or vTPM PCR[8] on Azure.
@@ -312,11 +349,12 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     The field changes the attest-lb layout under the same `c8s/attest-lb/v1` binding
     identifier, so this version and a router that predates route-bound evidence do not
     interoperate in either direction.
-  - **Requires `public_tls.mode=cds` or `public_tls.mode=acme`.** The serving key must
-    stay inside the TEE. A `cds` certificate chains to the mesh CA. An `acme`
+  - **Requires `public_tls.mode=ta` or `public_tls.mode=acme`.** The serving key must
+    stay inside the TEE. A `ta` certificate chains to the mesh CA. An `acme`
     certificate chains to WebPKI and is also bound into fresh hardware evidence. A
     Kubernetes-supplied WebPKI key is host-visible, so attest-lb rejects that mode. It
-    remains usable only through the encrypted `attest-pq` tunnel.
+    remains usable only through the encrypted `attest-pq` tunnel. A front door older
+    than C8s v0.109 is refused: it advertises `cds`, or serves no `ta_cert_pem`.
 
   Evidence verification is delegated entirely to the shared
   [`attestation-go`](https://github.com/confidential-dot-ai/attestation-go) verifier
@@ -326,7 +364,7 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   closed (requests are blocked before reaching the backend).
 
 ```
-# attest-lb against a mesh-chained (public_tls.mode=cds) front door, deployment-class:
+# attest-lb against a mesh-chained (public_tls.mode=ta) front door, deployment-class:
 $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
     --mode attest-lb --server-name c8s-tls-lb.c8s-system.svc \
     --measurements <hex,...> --workload api --allowlist ./allowlist.json
@@ -369,6 +407,10 @@ $ ./teerminator remote add 127.0.0.1:8087 https://<LB-IP>/ \
 
 # Optional hardening: pin the mesh CA to upgrade the verdict to specific-cluster.
 $ ./teerminator certs add ./mesh-ca.pem
+
+# Or take every cluster pin from what the router publishes, given the Trust Authority images you accept.
+$ ./teerminator remote add 127.0.0.1:8089 https://<router-host>/ \
+    --mode attest-lb --ta-images ./ta-images.json --operator-keys ./operator.pub
 ```
 
 ### Fetching the allowlist

@@ -227,12 +227,13 @@ var fixtureRouteDigest = sha256.Sum256([]byte("fixture route manifest"))
 // bundle for the fixture.
 type bundleSpec struct {
 	version        string // default attestLBVersion
-	frontDoorMode  string // default cds; mode advertised in the response
+	frontDoorMode  string // default ta; mode advertised in the response
 	transcriptMode string // default frontDoorMode; mode committed by evidence
 	platform       string // default "test"
 	echoNonce      string // default: echo the request nonce
 	servingDER     []byte // DER committed into the transcript; default: the actual serving leaf
-	cdsPEM         string // default: mesh leaf PEM + CA PEM
+	taPEM          string // default: mesh leaf PEM + CA PEM
+	certField      string // default ta_cert_pem; bundle field carrying taPEM
 	algorithm      string // default "ecdsa-sha384"
 	meshCAHash     []byte // default SHA-256(CA DER)
 	signKey        *ecdsa.PrivateKey
@@ -252,6 +253,9 @@ type bundleSpec struct {
 	objects http.HandlerFunc
 	// measuredPolicies is the bundle's measured_policies list; nil omits it.
 	measuredPolicies []string
+	// published, when set, answers the chain and Trust Authority evidence
+	// paths under /.well-known/c8s/.
+	published http.HandlerFunc
 }
 
 // newServer serves the attest-lb bundle over TLS with the fixture's serving
@@ -275,6 +279,10 @@ func (f *lbFixture) newServer(t *testing.T, spec bundleSpec) *httptest.Server {
 			spec.objects(w, r)
 			return
 		}
+		if spec.published != nil && r.URL.Path != wellKnownAttestLB {
+			spec.published(w, r)
+			return
+		}
 		nonceB64 := r.URL.Query().Get("nonce")
 		nonce, err := base64.RawURLEncoding.DecodeString(nonceB64)
 		if err != nil {
@@ -287,7 +295,7 @@ func (f *lbFixture) newServer(t *testing.T, spec bundleSpec) *httptest.Server {
 		}
 		frontDoorMode := spec.frontDoorMode
 		if frontDoorMode == "" {
-			frontDoorMode = frontDoorModeCDS
+			frontDoorMode = frontDoorModeTA
 		}
 		transcriptMode := spec.transcriptMode
 		if transcriptMode == "" {
@@ -323,9 +331,13 @@ func (f *lbFixture) newServer(t *testing.T, spec bundleSpec) *httptest.Server {
 		if echo == "" {
 			echo = nonceB64
 		}
-		cdsPEM := spec.cdsPEM
-		if cdsPEM == "" {
-			cdsPEM = string(f.mesh.pem) + string(f.ca.pem)
+		taPEM := spec.taPEM
+		if taPEM == "" {
+			taPEM = string(f.mesh.pem) + string(f.ca.pem)
+		}
+		certField := spec.certField
+		if certField == "" {
+			certField = "ta_cert_pem"
 		}
 		algorithm := spec.algorithm
 		if algorithm == "" {
@@ -351,7 +363,7 @@ func (f *lbFixture) newServer(t *testing.T, spec bundleSpec) *httptest.Server {
 			"generation":      1,
 			"nonce":           echo,
 			"evidence":        evidence(reportData[:]),
-			"cds_cert_pem":    cdsPEM,
+			certField:         taPEM,
 			"front_door_mode": frontDoorMode,
 			"identity_proof": map[string]string{
 				"algorithm":      algorithm,
@@ -653,8 +665,13 @@ func TestAttestLBAcmeRejectsWrongServerName(t *testing.T) {
 	}
 }
 
+const (
+	frontDoorModeBeforeV0109 = "cds"
+	certFieldBeforeV0109     = "cds_cert_pem"
+)
+
 func TestAttestLBRejectsNonTEEFrontDoorModes(t *testing.T) {
-	for _, mode := range []string{frontDoorModeWebPKI, "unknown"} {
+	for _, mode := range []string{frontDoorModeWebPKI, frontDoorModeBeforeV0109, "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			stubEvidence(t)
 			f := newLBFixture(t, fixtureOpts{})
@@ -668,15 +685,26 @@ func TestAttestLBRejectsNonTEEFrontDoorModes(t *testing.T) {
 	}
 }
 
+func TestAttestLBDoesNotReadCertFieldBeforeV0109(t *testing.T) {
+	stubEvidence(t)
+	f := newLBFixture(t, fixtureOpts{})
+	ts := f.newServer(t, bundleSpec{certField: certFieldBeforeV0109})
+	ea := newLBAttester(t, ts, measuredRemote(), nil)
+	_, err := ea.Attest(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "bundle carries no ta_cert_pem; upgrade the front door to C8s v0.109 or later") {
+		t.Fatalf("want a missing ta_cert_pem rejection that names the release to upgrade to, got %v", err)
+	}
+}
+
 func TestAttestLBRejectsFrontDoorModeTranscriptMismatch(t *testing.T) {
 	stubEvidence(t)
 	f := newLBFixture(t, fixtureOpts{})
 	// The response advertises acme, but the evidence and leaf proof were made
-	// with cds. A client must use the advertised mode in its transcript, so it
+	// with ta. A client must use the advertised mode in its transcript, so it
 	// must reject this downgrade or relay mismatch.
 	ts := f.newServer(t, bundleSpec{
 		frontDoorMode:  frontDoorModeACME,
-		transcriptMode: frontDoorModeCDS,
+		transcriptMode: frontDoorModeTA,
 	})
 	ea := newLBAttester(t, ts, measuredRemote(), nil)
 	_, err := ea.Attest(context.Background())

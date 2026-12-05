@@ -14,6 +14,7 @@ import (
 	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
 	"github.com/confidential-dot-ai/attestation-go/refvalues"
+	"github.com/confidential-dot-ai/attestation-go/remote"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
 )
 
@@ -26,6 +27,10 @@ import (
 // it cannot apply to is a hard error.
 type platformPins struct {
 	image *ImagePins
+	// nodes are the node images a ta_images remote's chain certifies, each
+	// matched whole; RTMR[3] replays from the launch binding of the one that
+	// matches.
+	nodes []remote.ImagePin
 	// rtmrs holds the by-hand RTMR[1] and RTMR[2] pins, keyed by index.
 	rtmrs map[int][RegisterSize]byte
 	rtmr3 *[RegisterSize]byte
@@ -41,7 +46,7 @@ type platformPins struct {
 // the manifest tuple, or RTMR[1] and RTMR[2] by hand beside the
 // launch-digest allowlist.
 func (p platformPins) imagePinned() bool {
-	if p.image != nil {
+	if p.image != nil || p.nodes != nil {
 		return true
 	}
 	_, kernel := p.rtmrs[1]
@@ -69,8 +74,15 @@ func ValidatePinCombination(r config.Remote) error {
 	if r.ImageManifestPath != "" && len(r.Measurements) > 0 {
 		return errors.New("--measurements and --image-manifest are mutually exclusive: the manifest pins MRTD, RTMR[1] and RTMR[2] exactly against this one build, so a separate launch-digest allowlist could only admit an image it does not describe")
 	}
+	if r.TAImages != "" {
+		if err := checkTAImagesPins(r); err != nil {
+			return err
+		}
+	} else if len(r.OperatorKeys) > 0 {
+		return errors.New("--operator-keys requires --ta-images")
+	}
 	if r.ImageManifestPath == "" {
-		if r.Mode == config.AttestEndpoint && len(r.Measurements) == 0 {
+		if r.Mode == config.AttestEndpoint && len(r.Measurements) == 0 && r.TAImages == "" {
 			return errors.New("--measurements or --image-manifest is required in mode attest-lb: an empty measurement policy pins nothing about what the front door runs")
 		}
 		if _, err := ValidateMeasurements(r.Measurements); err != nil {
@@ -145,6 +157,43 @@ func ValidatePinCombination(r config.Remote) error {
 		return fmt.Errorf("--sandbox-id %q must match %s", r.SandboxID, sandboxIDPattern)
 	}
 	return validateComponentSetPins(r.ComponentSets)
+}
+
+// checkTAImagesPins refuses, beside ta_images, a pin of an input it derives.
+func checkTAImagesPins(r config.Remote) error {
+	if r.Mode != config.AttestEndpoint {
+		return errors.New("--ta-images requires --mode attest-lb")
+	}
+	if r.MinTCB != nil && *r.MinTCB != (config.TCBFloor{}) {
+		return errors.New("--min-tcb cannot be combined with --ta-images: it is an SEV-SNP floor, and --ta-images verifies TDX clusters")
+	}
+	if len(r.OperatorKeys) == 0 {
+		return errors.New("--ta-images requires --operator-keys: the public keys of the operator whose cluster you accept, which must have signed the chain's genesis")
+	}
+	var refused []string
+	for _, pin := range []struct {
+		flag string
+		set  bool
+	}{
+		{"--measurements", len(r.Measurements) > 0},
+		{"--image-manifest", r.ImageManifestPath != ""},
+		{"--rtmr", len(r.RTMRs) > 0},
+		{"--expected-rtmr3", r.ExpectedRTMR3 != ""},
+		{"--operator-pkey", r.OperatorPubkeyPath != ""},
+		{"--allowlist", r.AllowlistPath != ""},
+		{"--route-digest", len(r.RouteDigests) > 0},
+		{"--route-operator-key", len(r.RouteOperatorKeys) > 0},
+		{"--pin-policy", len(r.PinnedPolicies) > 0},
+		{"--trust-operator", r.TrustOperator},
+	} {
+		if pin.set {
+			refused = append(refused, pin.flag)
+		}
+	}
+	if len(refused) > 0 {
+		return fmt.Errorf("%s cannot be combined with --ta-images, which derives them from the cluster", strings.Join(refused, ", "))
+	}
+	return nil
 }
 
 // sandboxIDPattern is c8s's sandbox ID grammar (pkg/armtls ValidateSandboxID).

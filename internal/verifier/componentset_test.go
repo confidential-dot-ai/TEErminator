@@ -80,6 +80,17 @@ func TestUnmarshalComponentSetC8sVectors(t *testing.T) {
 	}
 }
 
+// A development build's version carries a pre-release, as C8s allows.
+func TestUnmarshalComponentSetPreRelease(t *testing.T) {
+	der, err := asn1.Marshal(componentSetASN1{Version: "0.123.4-19-g8ef144b71", Digest: bytes.Repeat([]byte{0x63}, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unmarshalComponentSet(der); err != nil {
+		t.Fatalf("unmarshalComponentSet() = %v, want a pre-release version accepted", err)
+	}
+}
+
 func TestUnmarshalComponentSetRejects(t *testing.T) {
 	digest := bytes.Repeat([]byte{0x63}, 32)
 	marshal := func(v any) []byte {
@@ -101,7 +112,7 @@ func TestUnmarshalComponentSetRejects(t *testing.T) {
 		{"long digest", marshal(componentSetASN1{Version: "0.43.0", Digest: append(digest, 0)}), "must be 32 bytes"},
 		{"two-part version", marshal(componentSetASN1{Version: "0.43", Digest: digest}), "not MAJOR.MINOR.PATCH"},
 		{"leading zero", marshal(componentSetASN1{Version: "0.043.0", Digest: digest}), "not MAJOR.MINOR.PATCH"},
-		{"pre-release", marshal(componentSetASN1{Version: "0.43.0-rc.1", Digest: digest}), "not MAJOR.MINOR.PATCH"},
+		{"build metadata", marshal(componentSetASN1{Version: "0.43.0+build.1", Digest: digest}), "not MAJOR.MINOR.PATCH"},
 		{"trailing bytes", append(bytes.Clone(valid), 0x00), "trailing bytes"},
 		{"long-form length", longForm, "non-minimal length"},
 		{"printable string version", marshal(struct {
