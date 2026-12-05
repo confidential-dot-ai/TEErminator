@@ -145,6 +145,13 @@ func (e *EndpointAttester) loadReleases() (published.Release, error) {
 		}
 		trusted.Merge(r)
 	}
+	for _, path := range e.remote.AppReleases {
+		digests, err := release.LoadImages(path, e.remote.AppReleaseIdentity, e.remote.SigstoreTrustedRoot)
+		if err != nil {
+			return published.Release{}, err
+		}
+		trusted.AddImages(digests...)
+	}
 	return trusted, nil
 }
 

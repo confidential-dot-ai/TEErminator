@@ -222,6 +222,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		taImages      string
 		operatorKeys  string
 		releases      []string
+		appReleases   []string
+		appIdentity   string
 	)
 
 	cmd := &cobra.Command{
@@ -269,6 +271,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				{"--ta-images", taImages},
 				{"--operator-keys", operatorKeys},
 				{"--release", strings.Join(releases, ",")},
+				{"--app-release", strings.Join(appReleases, ",")},
 			}); err != nil {
 				return err
 			}
@@ -316,7 +319,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				OperatorPubkeyPath: operatorPkey, RTMRs: rtmrs, InitDataDigest: initData, SandboxID: sandboxID,
 				ComponentSets: componentSets, RouteOperatorKeys: routeOperatorKeys, RouteFloor: routesFloor,
 				PinnedPolicies: pinPolicies, SigstoreTrustedRoot: trustedRoot, TrustOperator: trustOperator, TrustOperatorKeys: trustOperatorKeys,
-				TAImages: taImages, OperatorKeys: operatorKeyBundle, Releases: releases, AllowlistPath: allowlistPath, RouteDigests: routeDigests,
+				TAImages: taImages, OperatorKeys: operatorKeyBundle, Releases: releases, AppReleases: appReleases, AppReleaseIdentity: appIdentity, AllowlistPath: allowlistPath, RouteDigests: routeDigests,
 			}); err != nil {
 				return err
 			}
@@ -360,6 +363,15 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			appReleasesStored := make([]string, len(appReleases))
+			for i, path := range appReleases {
+				if _, err := release.LoadImages(path, appIdentity, trustedRootStored); err != nil {
+					return fmt.Errorf("--app-release: %w", err)
+				}
+				if appReleasesStored[i], err = filepath.Abs(path); err != nil {
+					return err
+				}
+			}
 
 			cfg, err := config.Load()
 			if err != nil {
@@ -401,6 +413,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TAImages:           taImagesStored,
 				OperatorKeys:       operatorKeyBundle,
 				Releases:           releasesStored,
+				AppReleases:        appReleasesStored,
+				AppReleaseIdentity: appIdentity,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := cfg.AddRemote(r); err != nil {
@@ -444,6 +458,8 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
 	f.StringArrayVar(&releases, "release", nil, "with --ta-images: `directory` of a C8s release whose code you accept (repeatable, as while a cluster moves between releases), holding its release and guest statements with their Sigstore bundles, the allowlist seed and component set of the cluster's CPU TEE, and that TEE's worker guest manifest.json as worker-<tdx|sev-snp>-manifest.json (C8s docs/verify.md). Every node image and allowlist the chain has held, and the Trust Authority's seed, must be of these releases: node and workload images by measurement and digest, component sets whole. The operator still chooses each workload's command, arguments, environment, mounts, grants and egress, and the routes. Verified under --sigstore-trusted-root. Required by --ta-images")
+	f.StringArrayVar(&appReleases, "app-release", nil, "with --release: a signed application release `file` (repeatable) whose images the cluster's workloads may run too: JSON whose top-level \"images\" object maps names to <repository>@sha256:<hex>, with its Sigstore bundle beside it as <name>.sigstore.json, verified under --sigstore-trusted-root. Requires --app-release-identity")
+	f.StringVar(&appIdentity, "app-release-identity", "", "regular expression the certificate identity (SAN) of each --app-release signature must match, such as the application's release workflow; anchor it with ^ and $")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
 	return cmd
 }

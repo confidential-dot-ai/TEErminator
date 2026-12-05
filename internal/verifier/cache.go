@@ -157,6 +157,9 @@ func PinnedFileDigests(r config.Remote) (map[string][]byte, error) {
 		}
 		paths = append(paths, p)
 	}
+	for _, p := range r.AppReleases {
+		paths = append(paths, p, release.SeedPin{Statement: p}.Bundle())
+	}
 	for _, dir := range r.Releases {
 		entries, err := os.ReadDir(dir)
 		if err != nil {

@@ -195,6 +195,11 @@ type Remote struct {
 	// allowlist of the chain, and the Trust Authority's seed, must be of
 	// them. They verify under SigstoreTrustedRoot. Required by TAImages.
 	Releases []string `json:"releases,omitempty"`
+	// AppReleases are signed application releases whose images a ta_images
+	// remote also admits (C8s release.LoadImages), signed by an identity
+	// AppReleaseIdentity, a regular expression, matches.
+	AppReleases        []string `json:"app_releases,omitempty"`
+	AppReleaseIdentity string   `json:"app_release_identity,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.
