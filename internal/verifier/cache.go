@@ -32,10 +32,15 @@ type SessionCache struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	state map[string]verdict
+	// refused counts the verdicts the router refused in a row, per key.
+	refused map[string]int
 }
 
 type verdict struct {
 	ok bool
+	// failures counts the attestations that failed in a row; a failure is
+	// reused for retryAfter(failures), not for the whole ttl.
+	failures int
 	// started is when the attestation began, verifAt when it was recorded.
 	started time.Time
 	verifAt time.Time
@@ -57,7 +62,7 @@ type Expect struct {
 
 // NewSessionCache returns a cache whose verdicts are valid for ttl.
 func NewSessionCache(ttl time.Duration) *SessionCache {
-	return &SessionCache{ttl: ttl, now: time.Now, state: make(map[string]verdict)}
+	return &SessionCache{ttl: ttl, now: time.Now, state: make(map[string]verdict), refused: make(map[string]int)}
 }
 
 // Now returns the time on the cache's clock, for the started argument of
@@ -74,7 +79,16 @@ func (c *SessionCache) RecordPass(key string, started time.Time, leaf [32]byte, 
 
 // RecordFailure stores a failed attestation that began at started.
 func (c *SessionCache) RecordFailure(key string, started time.Time, err error) {
-	_ = c.record(key, verdict{started: started, err: err}) // a newer verdict is kept either way
+	_ = c.record(key, verdict{started: started, err: err, failures: 1}) // a newer verdict is kept either way
+}
+
+// retryAfter is how long the n-th failure in a row is reused before the next
+// request attests again: 1 s, doubling per failure, at most the ttl. A
+// failure is often transient, such as a router whose mesh leaf moved to a
+// policy its published chain names a few seconds later.
+func (c *SessionCache) retryAfter(n int) time.Duration {
+	d := time.Second << min(n-1, 30)
+	return min(d, c.ttl)
 }
 
 // record keeps whichever verdict comes from the attestation that began last,
@@ -82,8 +96,12 @@ func (c *SessionCache) RecordFailure(key string, started time.Time, err error) {
 func (c *SessionCache) record(key string, v verdict) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if held, ok := c.state[key]; ok && held.started.After(v.started) {
+	held, ok := c.state[key]
+	if ok && held.started.After(v.started) {
 		return false
+	}
+	if ok && !held.ok && !v.ok {
+		v.failures = held.failures + 1
 	}
 	v.verifAt = c.now()
 	c.state[key] = v
@@ -92,7 +110,7 @@ func (c *SessionCache) record(key string, v verdict) bool {
 
 // FreshSession returns the pinned leaf hash for a still-valid passing verdict.
 // fresh is false when there is no unexpired verdict; ok reports whether that
-// verdict passed.
+// verdict passed. A failure stays fresh for retryAfter, not the ttl.
 //
 // Reuse is bounded by min(ttl, the pinned leaf's NotAfter). The ttl alone is
 // not enough: it is the caller-settable ReattestInterval, with no ceiling, so a
@@ -107,7 +125,11 @@ func (c *SessionCache) FreshSession(key string) (leaf [32]byte, expect *Expect, 
 		return [32]byte{}, nil, false, false
 	}
 	now := c.now()
-	if now.Sub(v.verifAt) > c.ttl {
+	reuse := c.ttl
+	if !v.ok {
+		reuse = c.retryAfter(v.failures)
+	}
+	if now.Sub(v.verifAt) > reuse {
 		return [32]byte{}, nil, false, false
 	}
 	if !v.notAfter.IsZero() && !now.Before(v.notAfter) {
@@ -123,17 +145,35 @@ func (c *SessionCache) Invalidate(key string) {
 	delete(c.state, key)
 }
 
-// InvalidateVerdict drops the cached verdict for key only while it is the one
-// whose Expect is expect, so a late refusal of an older verdict leaves a newer
-// one alone. It reports whether it dropped it.
+// InvalidateVerdict drops the cached verdict for key, which the router
+// refused, only while it is the one whose Expect is expect, so a late refusal
+// of an older verdict leaves a newer one alone. It reports whether it dropped
+// it. The first refusal lets the next request attest at once; each further
+// refused verdict in a row, with no response forwarded in between (Forwarded),
+// counts as a failed attestation, so a router that refuses every session is
+// attested with the failure backoff, not once per request.
 func (c *SessionCache) InvalidateVerdict(key string, expect *Expect) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if v, ok := c.state[key]; !ok || v.expect != expect {
 		return false
 	}
-	delete(c.state, key)
+	c.refused[key]++
+	if n := c.refused[key]; n > 1 {
+		c.state[key] = verdict{started: c.now(), verifAt: c.now(), failures: n - 1,
+			err: fmt.Errorf("the router refused %d attested sessions in a row", n)}
+	} else {
+		delete(c.state, key)
+	}
 	return true
+}
+
+// Forwarded records that the router forwarded a request under key's verdict,
+// which ends a run of refusals.
+func (c *SessionCache) Forwarded(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.refused, key)
 }
 
 // PinnedFileDigests returns the SHA-256 of every file a remote's pins name,

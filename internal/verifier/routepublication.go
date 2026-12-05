@@ -127,7 +127,7 @@ func (e *EndpointAttester) publishedRoutes(ctx context.Context, keys []*ecdsa.Pu
 	if err != nil {
 		return nil, fmt.Errorf("build route publication request: %w", err)
 	}
-	resp, err := e.client.Do(req)
+	resp, err := getRetrying(e.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch route publication: %w", err)
 	}

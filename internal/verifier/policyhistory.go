@@ -239,7 +239,7 @@ func (e *EndpointAttester) fetch(ctx context.Context, url string, limit int64) (
 	if err != nil {
 		return nil, err
 	}
-	resp, err := e.client.Do(req)
+	resp, err := getRetrying(e.client, req)
 	if err != nil {
 		return nil, err
 	}

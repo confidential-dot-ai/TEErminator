@@ -301,10 +301,21 @@ func (e *EndpointAttester) Attest(ctx context.Context) (*SessionVerdict, error) 
 		e.client.CloseIdleConnections()
 		first := err
 		if v, err = e.attest(ctx); err != nil {
-			return nil, fmt.Errorf("%w; after attesting again on new connections: %w", first, err)
+			err = fmt.Errorf("%w; after attesting again on new connections: %w", first, err)
 		}
 	}
-	return v, err
+	if err != nil {
+		if e.remote.TAImages != "" {
+			// The router may have moved on, to a mesh CA the kept Trust
+			// Authority evidence does not bind: the next attestation reads it
+			// again.
+			e.published.mu.Lock()
+			e.published.issuedAt = time.Time{}
+			e.published.mu.Unlock()
+		}
+		return nil, err
+	}
+	return v, nil
 }
 
 func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) {
@@ -369,7 +380,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: build request: %w", err)
 	}
-	resp, err := e.client.Do(req)
+	resp, err := getRetrying(e.client, req)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: fetch attestation: %w", err)
 	}

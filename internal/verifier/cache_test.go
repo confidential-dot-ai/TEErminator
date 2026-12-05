@@ -53,6 +53,38 @@ func TestSessionCacheRemembersFailure(t *testing.T) {
 	}
 }
 
+// TestSessionCacheFailureBackoff: a failure is reused for 1 s, doubling with
+// each failure in a row up to the ttl; a pass starts the count again.
+func TestSessionCacheFailureBackoff(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := NewSessionCache(10 * time.Second)
+	c.now = func() time.Time { return now }
+	fail := func() {
+		c.RecordFailure("host", now, errors.New("boom"))
+	}
+	freshAfter := func(d time.Duration) bool {
+		t.Helper()
+		saved := now
+		now = now.Add(d)
+		_, _, fresh, _ := c.FreshSession("host")
+		now = saved
+		return fresh
+	}
+	for _, reuse := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 10 * time.Second, 10 * time.Second} {
+		fail()
+		if !freshAfter(reuse) || freshAfter(reuse+time.Millisecond) {
+			t.Fatalf("failure not reused for exactly %s", reuse)
+		}
+		now = now.Add(reuse + time.Millisecond)
+	}
+	c.RecordPass("host", now, [32]byte{1}, now.Add(time.Hour), nil)
+	now = now.Add(time.Second)
+	fail()
+	if freshAfter(time.Second + time.Millisecond) {
+		t.Fatal("a pass did not reset the failure backoff")
+	}
+}
+
 // TestRecordKeepsLatestAttempt checks that the verdict of the attestation
 // that began last wins, whichever order the verdicts are recorded in.
 func TestRecordKeepsLatestAttempt(t *testing.T) {
@@ -108,6 +140,37 @@ func TestInvalidateVerdict(t *testing.T) {
 	}
 	if c.InvalidateVerdict("host", newer) {
 		t.Error("InvalidateVerdict(newer) after the drop = true, want false")
+	}
+}
+
+// TestRefusedVerdictsInARow: the first refused verdict is dropped; the next
+// one refused with nothing forwarded in between becomes a failure kept for the
+// backoff; a forwarded request ends the run.
+func TestRefusedVerdictsInARow(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := NewSessionCache(time.Minute)
+	c.now = func() time.Time { return now }
+	pass := func() *Expect {
+		e := &Expect{Route: "r"}
+		c.RecordPass("host", now, [32]byte{1}, now.Add(time.Hour), e)
+		return e
+	}
+	c.InvalidateVerdict("host", pass())
+	if _, _, fresh, _ := c.FreshSession("host"); fresh {
+		t.Fatal("the first refused verdict was kept")
+	}
+	c.InvalidateVerdict("host", pass())
+	if _, _, fresh, ok := c.FreshSession("host"); !fresh || ok {
+		t.Fatal("the second refused verdict in a row is not a failure")
+	}
+	now = now.Add(1100 * time.Millisecond)
+	if _, _, fresh, _ := c.FreshSession("host"); fresh {
+		t.Fatal("the failure outlived the one-second backoff")
+	}
+	c.Forwarded("host")
+	c.InvalidateVerdict("host", pass())
+	if _, _, fresh, _ := c.FreshSession("host"); fresh {
+		t.Fatal("a refusal after a forwarded request was not the first of a run")
 	}
 }
 
