@@ -32,6 +32,8 @@ type SessionCache struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	state map[string]verdict
+	// refused counts the verdicts the router refused in a row, per key.
+	refused map[string]int
 }
 
 type verdict struct {
@@ -60,7 +62,7 @@ type Expect struct {
 
 // NewSessionCache returns a cache whose verdicts are valid for ttl.
 func NewSessionCache(ttl time.Duration) *SessionCache {
-	return &SessionCache{ttl: ttl, now: time.Now, state: make(map[string]verdict)}
+	return &SessionCache{ttl: ttl, now: time.Now, state: make(map[string]verdict), refused: make(map[string]int)}
 }
 
 // Now returns the time on the cache's clock, for the started argument of
@@ -143,17 +145,35 @@ func (c *SessionCache) Invalidate(key string) {
 	delete(c.state, key)
 }
 
-// InvalidateVerdict drops the cached verdict for key only while it is the one
-// whose Expect is expect, so a late refusal of an older verdict leaves a newer
-// one alone. It reports whether it dropped it.
+// InvalidateVerdict drops the cached verdict for key, which the router
+// refused, only while it is the one whose Expect is expect, so a late refusal
+// of an older verdict leaves a newer one alone. It reports whether it dropped
+// it. The first refusal lets the next request attest at once; each further
+// refused verdict in a row, with no response forwarded in between (Forwarded),
+// counts as a failed attestation, so a router that refuses every session is
+// attested with the failure backoff, not once per request.
 func (c *SessionCache) InvalidateVerdict(key string, expect *Expect) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if v, ok := c.state[key]; !ok || v.expect != expect {
 		return false
 	}
-	delete(c.state, key)
+	c.refused[key]++
+	if n := c.refused[key]; n > 1 {
+		c.state[key] = verdict{started: c.now(), verifAt: c.now(), failures: n - 1,
+			err: fmt.Errorf("the router refused %d attested sessions in a row", n)}
+	} else {
+		delete(c.state, key)
+	}
 	return true
+}
+
+// Forwarded records that the router forwarded a request under key's verdict,
+// which ends a run of refusals.
+func (c *SessionCache) Forwarded(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.refused, key)
 }
 
 // PinnedFileDigests returns the SHA-256 of every file a remote's pins name,

@@ -425,10 +425,13 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 	var body io.ReadCloser
 	switch {
 	case rec != nil:
-		if !rec.complete() {
+		// The transport may still be reading the body when the 503
+		// arrives: only a body read whole is sent again.
+		kept, ok := rec.snapshot()
+		if !ok {
 			return resp, nil
 		}
-		body = io.NopCloser(bytes.NewReader(rec.buf.Bytes()))
+		body = io.NopCloser(bytes.NewReader(kept))
 	case req.GetBody != nil:
 		if body, err = req.GetBody(); err != nil {
 			return resp, nil
@@ -448,9 +451,12 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 // refuses before forwarding can be sent again.
 const maxReplayBody = 1 << 20
 
-// replayRecorder keeps what is read from r, up to maxReplayBody bytes.
+// replayRecorder keeps what is read from r, up to maxReplayBody bytes. The
+// transport reads it on its own goroutine, which can still run after the
+// response arrived, hence mu.
 type replayRecorder struct {
 	r        io.ReadCloser
+	mu       sync.Mutex
 	buf      bytes.Buffer
 	eof      bool
 	overflow bool
@@ -458,9 +464,14 @@ type replayRecorder struct {
 
 func (c *replayRecorder) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
-	if c.buf.Len()+n > maxReplayBody {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.overflow:
+	case c.buf.Len()+n > maxReplayBody:
 		c.overflow = true
-	} else {
+		c.buf = bytes.Buffer{}
+	default:
 		c.buf.Write(p[:n])
 	}
 	if err == io.EOF {
@@ -471,8 +482,15 @@ func (c *replayRecorder) Read(p []byte) (int, error) {
 
 func (c *replayRecorder) Close() error { return c.r.Close() }
 
-// complete reports whether the whole body was read and kept.
-func (c *replayRecorder) complete() bool { return c.eof && !c.overflow }
+// snapshot returns a copy of the body when it was read whole and kept.
+func (c *replayRecorder) snapshot() ([]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.eof || c.overflow {
+		return nil, false
+	}
+	return bytes.Clone(c.buf.Bytes()), true
+}
 
 // forwardAttested forwards req under the current verdict. refused reports a
 // 503 by which the router refused the attested session before forwarding:
@@ -523,6 +541,7 @@ func (t *h3Transport) forwardAttested(req *http.Request, host string) (resp *htt
 		return nil, false, fmt.Errorf("attestation binding broken for %s: upstream TLS leaf changed (re-attest required)", host)
 	}
 	if expect == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.cache.Forwarded(t.remoteKey)
 		return resp, false, nil
 	}
 	head, _ := io.ReadAll(io.LimitReader(resp.Body, 64))

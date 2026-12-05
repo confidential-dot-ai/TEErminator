@@ -143,6 +143,37 @@ func TestInvalidateVerdict(t *testing.T) {
 	}
 }
 
+// TestRefusedVerdictsInARow: the first refused verdict is dropped; the next
+// one refused with nothing forwarded in between becomes a failure kept for the
+// backoff; a forwarded request ends the run.
+func TestRefusedVerdictsInARow(t *testing.T) {
+	now := time.Unix(1000, 0)
+	c := NewSessionCache(time.Minute)
+	c.now = func() time.Time { return now }
+	pass := func() *Expect {
+		e := &Expect{Route: "r"}
+		c.RecordPass("host", now, [32]byte{1}, now.Add(time.Hour), e)
+		return e
+	}
+	c.InvalidateVerdict("host", pass())
+	if _, _, fresh, _ := c.FreshSession("host"); fresh {
+		t.Fatal("the first refused verdict was kept")
+	}
+	c.InvalidateVerdict("host", pass())
+	if _, _, fresh, ok := c.FreshSession("host"); !fresh || ok {
+		t.Fatal("the second refused verdict in a row is not a failure")
+	}
+	now = now.Add(1100 * time.Millisecond)
+	if _, _, fresh, _ := c.FreshSession("host"); fresh {
+		t.Fatal("the failure outlived the one-second backoff")
+	}
+	c.Forwarded("host")
+	c.InvalidateVerdict("host", pass())
+	if _, _, fresh, _ := c.FreshSession("host"); fresh {
+		t.Fatal("a refusal after a forwarded request was not the first of a run")
+	}
+}
+
 // TestExpiredServedLeafForcesReverify pins the second freshness bound: a
 // verdict is scoped to one serving leaf, so it stops being reusable when that
 // certificate expires even if the re-attest interval has not elapsed. The

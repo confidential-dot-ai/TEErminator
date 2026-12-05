@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1154,25 +1155,26 @@ func (b *syncBuffer) String() string {
 
 // TestRouterRefusals: a 503 whose body is exactly router_digest_changed,
 // route_digest_changed or binding_expired drops the verdict, and the request
-// is sent once more under a new attestation, so two refused requests attest
-// four times; routes_stale keeps the verdict and is logged once per verdict;
-// any other response leaves the verdict alone.
+// is sent once more under a new attestation. A second refused verdict in a
+// row counts as a failed attestation: requests fail without attesting until
+// the one-second backoff passes. routes_stale keeps the verdict and is logged
+// once per verdict; any other response leaves the verdict alone.
 func TestRouterRefusals(t *testing.T) {
 	tests := []struct {
 		name         string
 		status       int
 		body         string
-		wantAttests  int32
+		refusal      bool
 		wantStaleLog int
 	}{
-		{"router digest changed", http.StatusServiceUnavailable, routerDigestChanged, 5, 0},
-		{"route digest changed", http.StatusServiceUnavailable, routeDigestChanged, 5, 0},
-		{"binding expired", http.StatusServiceUnavailable, bindingExpired, 5, 0},
-		{"routes stale", http.StatusServiceUnavailable, routesStale, 1, 1},
-		{"unrelated 503", http.StatusServiceUnavailable, "sessions_busy", 1, 0},
-		{"code with suffix", http.StatusServiceUnavailable, bindingExpired + ": soon", 1, 0},
-		{"code on 502", http.StatusBadGateway, bindingExpired, 1, 0},
-		{"200", http.StatusOK, bindingExpired, 1, 0},
+		{"router digest changed", http.StatusServiceUnavailable, routerDigestChanged, true, 0},
+		{"route digest changed", http.StatusServiceUnavailable, routeDigestChanged, true, 0},
+		{"binding expired", http.StatusServiceUnavailable, bindingExpired, true, 0},
+		{"routes stale", http.StatusServiceUnavailable, routesStale, false, 1},
+		{"unrelated 503", http.StatusServiceUnavailable, "sessions_busy", false, 0},
+		{"code with suffix", http.StatusServiceUnavailable, bindingExpired + ": soon", false, 0},
+		{"code on 502", http.StatusBadGateway, bindingExpired, false, 0},
+		{"200", http.StatusOK, bindingExpired, false, 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1191,36 +1193,140 @@ func TestRouterRefusals(t *testing.T) {
 			}))
 			defer backend.Close()
 			tr, a := refusalTransport(t, backend, bytes.Repeat([]byte{0x42}, 32), strings.Repeat("ab", 32))
-			get := func() int {
+			get := func() (int, error) {
 				t.Helper()
 				req, _ := http.NewRequest("GET", backend.URL, nil)
 				resp, err := tr.RoundTrip(req)
 				if err != nil {
-					t.Fatalf("RoundTrip() = %v", err)
+					return 0, err
 				}
 				body, _ := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
 				if refuse.Load() && strings.TrimSpace(string(body)) != tc.body {
 					t.Errorf("refused body = %q, want %q passed through", body, tc.body)
 				}
-				return resp.StatusCode
+				return resp.StatusCode, nil
+			}
+			attests := func(want int32) {
+				t.Helper()
+				if got := a.calls.Load(); got != want {
+					t.Errorf("attestations = %d, want %d", got, want)
+				}
 			}
 
 			refuse.Store(true)
-			for range 2 {
-				if code := get(); code != tc.status {
-					t.Fatalf("GET = %d, want %d", code, tc.status)
-				}
+			if code, err := get(); err != nil || code != tc.status {
+				t.Fatalf("GET = %d, %v, want %d", code, err, tc.status)
 			}
-			refuse.Store(false)
-			get()
-			if got := a.calls.Load(); got != tc.wantAttests {
-				t.Errorf("attestations after two %d %q and one 200 = %d, want %d", tc.status, tc.body, got, tc.wantAttests)
+			if tc.refusal {
+				attests(2)
+				if _, err := get(); err == nil || !strings.Contains(err.Error(), "previously failed") {
+					t.Fatalf("GET after two refused verdicts = %v, want the backoff", err)
+				}
+				attests(2)
+				refuse.Store(false)
+				time.Sleep(1100 * time.Millisecond)
+			} else {
+				if code, err := get(); err != nil || code != tc.status {
+					t.Fatalf("GET = %d, %v, want %d", code, err, tc.status)
+				}
+				refuse.Store(false)
+			}
+			if code, err := get(); err != nil || code != http.StatusOK {
+				t.Fatalf("GET = %d, %v, want 200", code, err)
+			}
+			if tc.refusal {
+				attests(3)
+			} else {
+				attests(1)
 			}
 			if got := strings.Count(logs.String(), "code="+routesStale); got != tc.wantStaleLog {
 				t.Errorf("routes_stale log lines = %d, want %d", got, tc.wantStaleLog)
 			}
 		})
+	}
+}
+
+// TestReplayRecorderConcurrentReads: the transport reads the body on its own
+// goroutine while the 503 is handled; snapshot is safe beside it (-race) and
+// returns no body until EOF, and none past maxReplayBody.
+func TestReplayRecorderConcurrentReads(t *testing.T) {
+	for _, size := range []int{1 << 10, maxReplayBody + 1} {
+		rec := &replayRecorder{r: io.NopCloser(io.LimitReader(neverEnding('p'), int64(size)))}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			buf := make([]byte, 512)
+			for {
+				if _, err := rec.Read(buf); err != nil {
+					return
+				}
+			}
+		}()
+		for running := true; running; {
+			select {
+			case <-done:
+				running = false
+			default:
+			}
+			if kept, ok := rec.snapshot(); ok && len(kept) != size {
+				t.Fatalf("snapshot() = %d bytes before EOF, want none", len(kept))
+			}
+		}
+		kept, ok := rec.snapshot()
+		if want := size <= maxReplayBody; ok != want || (ok && len(kept) != size) {
+			t.Errorf("size %d: snapshot() = %d bytes, %t, want %t", size, len(kept), ok, want)
+		}
+	}
+}
+
+type neverEnding byte
+
+func (b neverEnding) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}
+
+// TestEarlyRefusalOfStreamingBody: a router that refuses without reading a
+// body still being sent. The transport goes on reading the body while the 503
+// is handled (run with -race), and the request is not sent again.
+func TestEarlyRefusalOfStreamingBody(t *testing.T) {
+	release := make(chan struct{})
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rc := http.NewResponseController(w)
+		_ = rc.EnableFullDuplex()
+		w.Header().Set("Content-Length", strconv.Itoa(len(routerDigestChanged)))
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprint(w, routerDigestChanged)
+		_ = rc.Flush()
+		<-release
+	}))
+	defer backend.Close()
+	defer close(release)
+	tr, a := refusalTransport(t, backend, nil, strings.Repeat("ab", 32))
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		chunk := bytes.Repeat([]byte("p"), 64<<10)
+		for {
+			if _, err := pw.Write(chunk); err != nil {
+				return
+			}
+		}
+	}()
+	req, _ := http.NewRequest("POST", backend.URL, pr)
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("RoundTrip() = %v", err)
+	}
+	_ = resp.Body.Close()
+	_ = pr.Close()
+	<-done
+	if resp.StatusCode != http.StatusServiceUnavailable || a.calls.Load() != 1 {
+		t.Fatalf("status %d after %d attestations, want the 503 passed through after 1", resp.StatusCode, a.calls.Load())
 	}
 }
 
