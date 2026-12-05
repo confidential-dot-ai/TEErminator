@@ -28,7 +28,8 @@ trust mode, route digest and route check printed below the table), remotes witho
 probed for reachability (Untrusted / Failed), and remotes whose mode the proxy
 cannot enforce yet are reported Failed. The results are persisted, so
 'remote ls' shows the last checked status. The command exits non-zero when
-any remote is Failed.`,
+any remote is Failed, or Partial without --allow-partial (the proxy refuses to
+forward to it).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
 			if err != nil {
@@ -83,15 +84,18 @@ any remote is Failed.`,
 				return fmt.Errorf("saving checked statuses: %w", err)
 			}
 
-			failed := 0
-			for _, r := range results {
-				if r.Status == config.StatusFailed {
+			failed, refused := 0, 0
+			for i, r := range results {
+				switch {
+				case r.Status == config.StatusFailed:
 					failed++
+				case r.Status == config.StatusPartial && !cfg.Remotes[i].AllowPartial:
+					refused++
 				}
 			}
-			if failed > 0 {
+			if failed+refused > 0 {
 				cmd.SilenceUsage = true
-				return fmt.Errorf("%d of %d remotes Failed", failed, len(results))
+				return fmt.Errorf("%d of %d remotes Failed, %d Partial without --allow-partial", failed, len(results), refused)
 			}
 			return nil
 		},

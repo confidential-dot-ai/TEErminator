@@ -227,6 +227,11 @@ func TestRemoteKey(t *testing.T) {
 			r.TrustOperator = true
 			return RemoteKey("lb.example:443", r, nil, nil)
 		}(),
+		"allow partial": func() string {
+			r := base
+			r.AllowPartial = true
+			return RemoteKey("lb.example:443", r, nil, nil)
+		}(),
 		"trust operator key": func() string {
 			r := base
 			r.TrustOperator, r.TrustOperatorKeys = true, []string{"-----BEGIN PUBLIC KEY-----"}

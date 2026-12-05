@@ -164,8 +164,9 @@ type SessionVerdict struct {
 	// empty when nothing replayed and no check is configured.
 	PolicyCheck string
 	// Partial reports a passing verdict that leaves the claims in NotProven
-	// unproven. The proxy still forwards; callers report it as partial, never
-	// as verified.
+	// unproven. The proxy refuses to forward on it unless the remote sets
+	// AllowPartial, and status exits non-zero; callers report it as partial,
+	// never as verified.
 	Partial   bool
 	NotProven []string
 	// SandboxID is the CRI pod sandbox ID CDS stamped on the mesh leaf, ""
@@ -221,9 +222,10 @@ type attestationBundle struct {
 // (scheme://host); client must be the transport whose observed TLS state the
 // proxy forwards over, so the serving leaf bound into the evidence is the one
 // application traffic rides. pinnedCAs are the operator's `certs add`
-// certificates: they are OPTIONAL hardening — the mesh CA is derived from the
-// hardware-committed response either way — and only upgrade the verdict to
-// specific-cluster when one of them byte-equals the committed CA.
+// certificates: they are OPTIONAL — the mesh CA is derived from the
+// hardware-committed response either way — but once set they pin it: the
+// verdict is specific-cluster when one of them byte-equals the committed CA,
+// and fails otherwise. A root that anchors an ACME serving leaf is not a pin.
 type EndpointAttester struct {
 	client      *http.Client
 	attestURL   *url.URL
@@ -487,9 +489,15 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		if serverName == "" {
 			serverName = e.attestURL.Hostname()
 		}
-		if err := verifyWebPKIChain(servingLeaf, resp.TLS.PeerCertificates[1:], serverName, e.webPKIRoots, now); err != nil {
+		anchors, err := verifyWebPKIChain(servingLeaf, resp.TLS.PeerCertificates[1:], serverName, e.webPKIRoots, now)
+		if err != nil {
 			return nil, fmt.Errorf("attest-lb: ACME serving leaf: %w", err)
 		}
+		// A `certs add` root that anchors this serving leaf (an ACME staging
+		// root) is WebPKI trust for the acme check, not a mesh-CA pin.
+		pinnedCAs = slices.DeleteFunc(slices.Clone(pinnedCAs), func(c *x509.Certificate) bool {
+			return slices.ContainsFunc(anchors, c.Equal)
+		})
 	}
 
 	// (i) Measurement policy. Without an image manifest the launch-digest
@@ -565,7 +573,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 
 	// An operator CA pin upgrades the derived-CA verdict to specific-cluster
-	// when the committed CA byte-equals it.
+	// when the committed CA byte-equals it. With a pin set, any other CA is
+	// another cluster: it fails rather than falling back to deployment-class.
 	for _, pinned := range pinnedCAs {
 		if bytes.Equal(pinned.Raw, committedCA.Raw) {
 			v.TrustMode = TrustSpecificCluster
@@ -574,6 +583,9 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 	if derived != nil && v.TrustMode != TrustSpecificCluster {
 		return nil, errors.New("attest-lb: the router's mesh CA is not the one the Trust Authority's evidence binds")
+	}
+	if len(pinnedCAs) > 0 && v.TrustMode != TrustSpecificCluster {
+		return nil, errors.New("attest-lb: mesh_ca_not_pinned: the router's mesh CA is none of the CAs pinned with `certs add`")
 	}
 
 	// TDX completeness rule: MRTD (the only register the launch-digest
@@ -612,6 +624,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		v.RouteCheck = RoutePinned
 	default:
 		v.RouteCheck = RouteUnverified
+		v.demote("the route: no route digest or route operator key is pinned (--route-digest, --route-operator-key or --ta-images), so nothing proves where the router sends this traffic")
 	}
 	return v, nil
 }
@@ -1002,13 +1015,14 @@ func verifyDirectChain(cert, ca *x509.Certificate, now time.Time) error {
 
 // verifyWebPKIChain verifies an ACME serving certificate after hardware
 // evidence identifies the front-door mode. No application data is sent before
-// this check. A nil roots pool selects the operating system trust store.
-func verifyWebPKIChain(leaf *x509.Certificate, peers []*x509.Certificate, serverName string, roots *x509.CertPool, now time.Time) error {
+// this check. A nil roots pool selects the operating system trust store. It
+// returns the roots the verified chains end in.
+func verifyWebPKIChain(leaf *x509.Certificate, peers []*x509.Certificate, serverName string, roots *x509.CertPool, now time.Time) (anchors []*x509.Certificate, err error) {
 	intermediates := x509.NewCertPool()
 	for _, cert := range peers {
 		intermediates.AddCert(cert)
 	}
-	_, err := leaf.Verify(x509.VerifyOptions{
+	chains, err := leaf.Verify(x509.VerifyOptions{
 		DNSName:       serverName,
 		Roots:         roots,
 		Intermediates: intermediates,
@@ -1016,11 +1030,14 @@ func verifyWebPKIChain(leaf *x509.Certificate, peers []*x509.Certificate, server
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	})
 	if err != nil {
-		return fmt.Errorf(
+		return nil, fmt.Errorf(
 			"WebPKI verification for %q failed: %w (hint: in acme mode, set --server-name to the public hostname on the certificate; for a staging or private ACME directory, add its root certificate with `certs add`)",
 			serverName, err)
 	}
-	return nil
+	for _, chain := range chains {
+		anchors = append(anchors, chain[len(chain)-1])
+	}
+	return anchors, nil
 }
 
 // checkValidity enforces the certificate validity window with the documented

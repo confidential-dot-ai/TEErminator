@@ -595,15 +595,26 @@ func TestAttestLBHappyPath(t *testing.T) {
 		}
 	})
 
-	t.Run("non-matching CA pin stays deployment-class", func(t *testing.T) {
+	t.Run("a CA pin the mesh leaf does not chain to fails", func(t *testing.T) {
 		other := mintCA(t, "other-ca")
 		ea := newLBAttester(t, ts, measuredRemote(), []*x509.Certificate{other.cert})
-		v, err := ea.Attest(context.Background())
+		if v, err := ea.Attest(context.Background()); err == nil || !strings.Contains(err.Error(), "mesh_ca_not_pinned") {
+			t.Fatalf("Attest() = %+v, %v, want mesh_ca_not_pinned", v, err)
+		}
+	})
+
+	t.Run("an unpinned route is partial", func(t *testing.T) {
+		v, err := newLBAttester(t, ts, measuredRemote(), []*x509.Certificate{f.ca.cert}).Attest(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v.TrustMode != TrustDeploymentClass {
-			t.Errorf("TrustMode = %q, want %q", v.TrustMode, TrustDeploymentClass)
+		if !v.Partial || v.RouteCheck != RouteUnverified || !strings.Contains(strings.Join(v.NotProven, "; "), "the route") {
+			t.Errorf("Partial, RouteCheck, NotProven = %t, %q, %q, want a partial verdict naming the route", v.Partial, v.RouteCheck, v.NotProven)
+		}
+		r := measuredRemote()
+		r.RouteDigests = []string{hex.EncodeToString(fixtureRouteDigest[:])}
+		if v, err = newLBAttester(t, ts, r, []*x509.Certificate{f.ca.cert}).Attest(context.Background()); err != nil || v.Partial {
+			t.Errorf("with a pinned route: Attest() = %+v, %v, want a full verdict", v, err)
 		}
 	})
 }
@@ -624,6 +635,33 @@ func TestAttestLBAcmeFrontDoor(t *testing.T) {
 	}
 	if _, err := ea.Attest(context.Background()); err != nil {
 		t.Fatalf("acme front door: %v", err)
+	}
+
+	// A `certs add` root that anchors the serving leaf (an ACME staging root)
+	// is not a mesh-CA pin; the mesh CA beside it still is.
+	for _, tc := range []struct {
+		name   string
+		pinned []*x509.Certificate
+		want   string
+	}{
+		{"staging root alone", []*x509.Certificate{webPKICA.cert}, TrustDeploymentClass},
+		{"staging root and mesh CA", []*x509.Certificate{webPKICA.cert, f.ca.cert}, TrustSpecificCluster},
+	} {
+		ea, err := NewEndpointAttester(ts.URL, client, remote, tc.pinned, roots)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, err := ea.Attest(context.Background()); err != nil || v.TrustMode != tc.want {
+			t.Errorf("%s: Attest() = %+v, %v, want trust %s", tc.name, v, err, tc.want)
+		}
+	}
+	other := mintCA(t, "other-ca")
+	ea, err = NewEndpointAttester(ts.URL, client, remote, []*x509.Certificate{webPKICA.cert, other.cert}, roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ea.Attest(context.Background()); err == nil || !strings.Contains(err.Error(), "mesh_ca_not_pinned") {
+		t.Errorf("staging root and another mesh CA: Attest() = %v, want mesh_ca_not_pinned", err)
 	}
 }
 

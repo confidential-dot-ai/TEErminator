@@ -30,7 +30,8 @@ const (
 	StatusUnknown  TrustStatus = "Unknown"
 	StatusVerified TrustStatus = "Verified"
 	// StatusPartial is a passing attestation that leaves some claim unproven,
-	// such as a measured policy history nothing judged. The proxy forwards.
+	// such as a measured policy history nothing judged. The proxy refuses to
+	// forward unless the remote sets AllowPartial.
 	StatusPartial   TrustStatus = "Partial"
 	StatusUntrusted TrustStatus = "Untrusted"
 	StatusFailed    TrustStatus = "Failed"
@@ -190,6 +191,9 @@ type Remote struct {
 	// cluster a ta_images remote accepts, one PUBLIC KEY block per entry: the
 	// chain's genesis must be signed by one of them. Required by TAImages.
 	OperatorKeys []string `json:"operator_keys,omitempty"`
+	// AllowPartial forwards over a Partial verdict, which is refused by
+	// default.
+	AllowPartial bool `json:"allow_partial,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.

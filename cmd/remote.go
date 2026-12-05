@@ -221,6 +221,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		trustKeyFiles []string
 		taImages      string
 		operatorKeys  string
+		allowPartial  bool
 	)
 
 	cmd := &cobra.Command{
@@ -267,6 +268,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				{"--trust-operator-key", strings.Join(trustKeyFiles, ",")},
 				{"--ta-images", taImages},
 				{"--operator-keys", operatorKeys},
+				{"--allow-partial", map[bool]string{true: "true"}[allowPartial]},
 			}); err != nil {
 				return err
 			}
@@ -394,6 +396,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TrustOperatorKeys:  trustOperatorKeys,
 				TAImages:           taImagesStored,
 				OperatorKeys:       operatorKeyBundle,
+				AllowPartial:       allowPartial,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := cfg.AddRemote(r); err != nil {
@@ -423,7 +426,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringVar(&expectedRTMR3, "expected-rtmr3", "", "expected TDX RTMR[3] as 96 lowercase hex chars: the bare operator-key seed, the register before the node measures any policy. A node that measures its allowlist policies is accepted when the policy list in its bundle replays from this seed to the quoted register. This is a deployment property, NOT a cluster identity, and cannot replace an image pin, so it requires --image-manifest. TDX evidence only — with SNP evidence this is a policy error")
 	f.StringVar(&minTCB, "min-tcb", "", "minimum SNP TCB floor as four comma-separated components <bootloader,tee,snp,microcode> (each 0-255), enforced component-wise on the verified evidence. SNP evidence only — with TDX evidence this is a policy error")
 	f.StringSliceVar(&tdxTCBStatus, "tdx-tcb-status", nil, "Intel TCB statuses accepted for TDX evidence, comma-separated: UpToDate, SWHardeningNeeded, ConfigurationNeeded, ConfigurationAndSWHardeningNeeded, OutOfDate, OutOfDateConfigurationNeeded. When set, every attestation fetches TCB info, QE identity and PCK CRLs from Intel PCS, refuses a revoked PCK chain, and requires the platform, TDX module and QE TCB statuses to be in this list. When unset, TDX evidence is verified offline (quote signature and PCK chain only), except on a --ta-images remote, which defaults to UpToDate. TDX evidence only — with SNP evidence this is a policy error")
-	f.StringSliceVar(&routeDigests, "route-digest", nil, "accepted route digests (SHA-256 of the route manifest, 64 lowercase hex chars), comma-separated or repeated; the router must attest one of them. Pass the old and the new digest while routes change. Mutually exclusive with --route-operator-key. Requires --mode attest-lb. With neither, any attested digest is accepted and reported as unverified")
+	f.StringSliceVar(&routeDigests, "route-digest", nil, "accepted route digests (SHA-256 of the route manifest, 64 lowercase hex chars), comma-separated or repeated; the router must attest one of them. Pass the old and the new digest while routes change. Mutually exclusive with --route-operator-key. Requires --mode attest-lb. With neither (and no --ta-images), the route is reported unverified and the verdict is Partial, which the proxy refuses unless --allow-partial")
 	f.StringArrayVar(&routeKeyFiles, "route-operator-key", nil, "PEM file of ECDSA operator public keys (P-256, P-384 or P-521), repeatable. With each attestation, fetch the router's published signed route manifest (/.well-known/c8s/routes), verify it under one of these keys, and require its digest to equal the attested one and its revision not to roll back. The router must enable route publication, and the manifest must route the <remote-url> host, so use a DNS name, not an IP. Mutually exclusive with --route-digest. Requires --mode attest-lb")
 	f.StringVar(&routesFloor, "routes-floor", "", "with --route-operator-key: <revision>:<route digest hex> of the last signed route manifest accepted; each tunnel starts its rollback floor there, so a published manifest with a lower revision, or the same revision and another digest, fails")
 	f.StringVar(&operatorPkey, "operator-pkey", "", "path to the operator PUBLIC key PEM (the exact file bytes the guest initrd hashed); pins RTMR[3] to its seed, SHA-384(0x00*48 || SHA-384(file bytes)), so the register need not be computed by hand. Mutually exclusive with --expected-rtmr3 and --rtmr 3=; requires --image-manifest. TDX evidence only")
@@ -437,6 +440,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
+	f.BoolVar(&allowPartial, "allow-partial", false, "forward even when the verdict is Partial (a passing attestation that leaves a property, such as the route or the policy history, unproven). Without it the proxy refuses to forward on a Partial verdict and `status` exits non-zero. Requires --mode attest-lb")
 	return cmd
 }
 

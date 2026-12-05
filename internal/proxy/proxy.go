@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -234,8 +235,10 @@ func upstreamTLSConfig(target *url.URL, remote config.Remote, extraCAs []config.
 }
 
 // parseExtraCAs parses every `certs add` PEM into a certificate. In attest-lb
-// mode these are the operator's optional mesh-CA pins: a committed CA that
-// byte-equals one of them upgrades the verdict to specific-cluster.
+// mode, once any is present, each is a mesh-CA pin: a committed CA that
+// byte-equals one of them makes the verdict specific-cluster, and any other
+// committed CA fails (mesh_ca_not_pinned). A root that anchors the ACME
+// serving leaf of the attested connection is WebPKI trust and is excluded.
 func parseExtraCAs(extraCAs []config.Cert) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for _, c := range extraCAs {
@@ -539,6 +542,12 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 		slog.Warn("attestation verification failed; refusing to forward",
 			"mode", t.remote.Mode, "remote", t.remote.Remote, "error", err)
 		return [32]byte{}, nil, fmt.Errorf("attestation verification failed: %w", err)
+	}
+	if v.Partial && !t.remote.AllowPartial {
+		err := fmt.Errorf("the verdict is Partial and allow_partial is not set; not proven: %s", strings.Join(v.NotProven, "; "))
+		t.cache.RecordFailure(t.remoteKey, started, err)
+		slog.Warn("attestation partial; refusing to forward", "mode", t.remote.Mode, "remote", t.remote.Remote, "not_proven", v.NotProven)
+		return [32]byte{}, nil, err
 	}
 	expect := &verifier.Expect{Route: v.RouteDigest}
 	if v.Stamp != nil {
