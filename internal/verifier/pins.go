@@ -78,8 +78,11 @@ func ValidatePinCombination(r config.Remote) error {
 		if err := checkTAImagesPins(r); err != nil {
 			return err
 		}
-	} else if len(r.OperatorKeys) > 0 || len(r.Releases) > 0 {
-		return errors.New("--operator-keys and --release require --ta-images")
+	} else if len(r.OperatorKeys) > 0 || len(r.Releases) > 0 || len(r.AppReleases) > 0 {
+		return errors.New("--operator-keys, --release and --app-release require --ta-images")
+	}
+	if (len(r.AppReleases) > 0) != (r.AppReleaseIdentity != "") {
+		return errors.New("--app-release and --app-release-identity require each other")
 	}
 	if r.ImageManifestPath == "" {
 		if r.Mode == config.AttestEndpoint && len(r.Measurements) == 0 && r.TAImages == "" {

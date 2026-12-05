@@ -78,8 +78,8 @@ github.com/codahale/rfc6979 v0.0.0-20141003034818-6a90f24967eb h1:EDmT6Q9Zs+SbUo
 github.com/codahale/rfc6979 v0.0.0-20141003034818-6a90f24967eb/go.mod h1:ZjrT6AXHbDs86ZSdt/osfBi5qfexBrKUdONk989Wnk4=
 github.com/confidential-dot-ai/attestation-go v0.8.4 h1:5vgzhcBz4UtkpNy1aZhj0O8Yhe4wzbRK5Mc0hKvVtnQ=
 github.com/confidential-dot-ai/attestation-go v0.8.4/go.mod h1:7luQNoTMU2oBLpE80es/Vctg+Nx8sMCeX9SYW/cZfQM=
-github.com/confidential-dot-ai/confidential-kubernetes v0.132.1-0.20261205020302-c1199f57cdc9 h1:bUfFdCLXw4ctc6qcIOnHXRPbekpq03Ey1MfTOchTv+Q=
-github.com/confidential-dot-ai/confidential-kubernetes v0.132.1-0.20261205020302-c1199f57cdc9/go.mod h1:i9GBpMLNcuXH/6TNyINppgXUM1Muo+nG5dO/G62G8Jw=
+github.com/confidential-dot-ai/confidential-kubernetes v0.132.1-0.20261205020305-1bb37764219a h1:Ruf+QPp5jjwye9Z2mbt8/k7xpzZ/wmFV9jJ2CLzQqE8=
+github.com/confidential-dot-ai/confidential-kubernetes v0.132.1-0.20261205020305-1bb37764219a/go.mod h1:i9GBpMLNcuXH/6TNyINppgXUM1Muo+nG5dO/G62G8Jw=
 github.com/coreos/go-oidc/v3 v3.21.0 h1:wZo4Q9Pum8dYEj0eMUPrqR+kvuGkeUplbLpNCkBqoWM=
 github.com/coreos/go-oidc/v3 v3.21.0/go.mod h1:DYCf24+ncYi+XkIH97GY1+dqoRlbaSI26KVTCI9SrY4=
 github.com/cpuguy83/go-md2man/v2 v2.0.6/go.mod h1:oOW0eioCTA6cOiMLiUPZOpcVxMig6NIQQ7OS05n1F4g=

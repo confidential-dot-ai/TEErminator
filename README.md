@@ -246,6 +246,14 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
       and the Trust Authority's seed, may run only images of a release, and each
       component set must be exactly its release's. A chain that ever held anything
       else fails.
+    - Workloads of an application, not of C8s, need its signed release too:
+      `--app-release <file>` (repeatable, config `app_releases`) with
+      `--app-release-identity <regexp>` (config `app_release_identity`). The file is
+      JSON whose top-level `images` object maps names to
+      `<repository>@sha256:<hex>`, with its Sigstore bundle beside it as
+      `<name>.sigstore.json`, signed through GitHub Actions by a workflow whose
+      certificate identity matches the expression. Its images are admitted beside
+      the releases'.
     - The operator still chooses, within those images, each workload's command,
       arguments, environment, mounts, secret grants and egress, and the routes.
       Review them in the allowlist and route manifest the chain names.
