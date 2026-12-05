@@ -164,8 +164,9 @@ type SessionVerdict struct {
 	// empty when nothing replayed and no check is configured.
 	PolicyCheck string
 	// Partial reports a passing verdict that leaves the claims in NotProven
-	// unproven. The proxy still forwards; callers report it as partial, never
-	// as verified.
+	// unproven. The proxy refuses to forward on it unless the remote sets
+	// AllowPartial, and status exits non-zero; callers report it as partial,
+	// never as verified.
 	Partial   bool
 	NotProven []string
 	// SandboxID is the CRI pod sandbox ID CDS stamped on the mesh leaf, ""

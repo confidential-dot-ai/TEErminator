@@ -235,8 +235,10 @@ func upstreamTLSConfig(target *url.URL, remote config.Remote, extraCAs []config.
 }
 
 // parseExtraCAs parses every `certs add` PEM into a certificate. In attest-lb
-// mode these are the operator's optional mesh-CA pins: a committed CA that
-// byte-equals one of them upgrades the verdict to specific-cluster.
+// mode, once any is present, each is a mesh-CA pin: a committed CA that
+// byte-equals one of them makes the verdict specific-cluster, and any other
+// committed CA fails (mesh_ca_not_pinned). A root that anchors the ACME
+// serving leaf of the attested connection is WebPKI trust and is excluded.
 func parseExtraCAs(extraCAs []config.Cert) ([]*x509.Certificate, error) {
 	var certs []*x509.Certificate
 	for _, c := range extraCAs {
