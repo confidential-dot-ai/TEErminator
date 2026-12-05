@@ -24,6 +24,7 @@ import (
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
+	"github.com/confidential-dot-ai/attestation-go/refvalues"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
 	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/allowlist"
 	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/cdschain"
@@ -59,6 +60,25 @@ type taFixture struct {
 	// tcbStatuses are the TDX TCB statuses each evidence was last verified
 	// with, by attester: "ta" or "" for the router.
 	tcbStatuses map[string][]teetypes.TdxTcbStatus
+	// nodes is the chain's nodes entry, release what the remote's releases
+	// admit.
+	nodes   string
+	release published.Release
+}
+
+// fixtureRelease is a release of the node images nodes names and the images
+// of seed.
+func fixtureRelease(t *testing.T, nodes string, seed []byte) published.Release {
+	t.Helper()
+	values, err := refvalues.Parse([]byte(nodes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := published.NewRelease(nil, seed, []byte(`{"schema":"c8s.allowlist/v1","workloads":{}}`), values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 // newTAFixture builds a cluster whose genesis its operator signs and whose
@@ -96,6 +116,10 @@ func newTAFixture(t *testing.T, listed ...*ecdsa.PublicKey) *taFixture {
 		nodeRTMR2 + `",null],"launch_file_digest":"` + hex.EncodeToString(nodeLaunchFileDigest[:]) + `"}]}`
 	f.append(t, cdschain.TypeNodes, cdschain.Nodes{Nodes: nodes})
 	f.append(t, cdschain.TypePolicy, cdschain.Policy{Allowlist: policy})
+	f.nodes, f.release = nodes, fixtureRelease(t, nodes, policy)
+	orig := loadRelease
+	t.Cleanup(func() { loadRelease = orig })
+	loadRelease = func(string, teetypes.Family, string) (published.Release, error) { return f.release, nil }
 	f.append(t, cdschain.TypeRoutes, cdschain.Routes{Manifest: []byte("fixture route manifest")})
 
 	launchDigest, err := runtimemeasure.LaunchFileDigest(teetypes.FamilyTDX, []byte(taLaunchFile))
@@ -217,7 +241,8 @@ func taImagesRemote(t *testing.T, mrtd string, operator *ecdsa.PublicKey) config
 	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return config.Remote{Mode: config.AttestEndpoint, TAImages: path, OperatorKeys: []string{publicKeyPEM(t, operator)}}
+	return config.Remote{Mode: config.AttestEndpoint, TAImages: path, OperatorKeys: []string{publicKeyPEM(t, operator)},
+		Releases: []string{"release"}, SigstoreTrustedRoot: "trusted_root.json"}
 }
 
 // A ta_images remote takes the mesh CA, node image, allowlist, route digest
@@ -316,6 +341,9 @@ func TestTAImagesRefuses(t *testing.T) {
 			f.append(t, cdschain.TypePolicy, cdschain.Policy{Allowlist: canonical})
 			f.attestHead(t)
 		}, want: "stamped allowlist digest does not match"},
+		{name: "node image of no release", edit: func(t *testing.T, f *taFixture) {
+			f.release = fixtureRelease(t, strings.Replace(f.nodes, launchDigestHex("a1"), launchDigestHex("other"), 1), f.lb.allowlistRaw)
+		}, want: "not a node image of a release you trust"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -403,13 +431,16 @@ func TestTAImagesRefusesDerivedPins(t *testing.T) {
 		{TrustOperator: true},
 		{MinTCB: &config.TCBFloor{SNP: 1}},
 	} {
-		r.Mode, r.TAImages, r.OperatorKeys = config.AttestEndpoint, "/ta.json", []string{"k"}
+		r.Mode, r.TAImages, r.OperatorKeys, r.Releases, r.SigstoreTrustedRoot = config.AttestEndpoint, "/ta.json", []string{"k"}, []string{"/r"}, "/root.json"
 		if err := ValidatePinCombination(r); err == nil || !strings.Contains(err.Error(), "cannot be combined with --ta-images") {
 			t.Errorf("ValidatePinCombination(%+v) = %v, want the derived pin refused", r, err)
 		}
 	}
-	if err := ValidatePinCombination(config.Remote{Mode: config.AttestEndpoint, TAImages: "/ta.json", OperatorKeys: []string{"k"}}); err != nil {
-		t.Errorf("ValidatePinCombination(ta_images and its operator key) = %v", err)
+	if err := ValidatePinCombination(config.Remote{Mode: config.AttestEndpoint, TAImages: "/ta.json", OperatorKeys: []string{"k"}, Releases: []string{"/r"}, SigstoreTrustedRoot: "/root.json"}); err != nil {
+		t.Errorf("ValidatePinCombination(ta_images, its operator key and a release) = %v", err)
+	}
+	if err := ValidatePinCombination(config.Remote{Mode: config.AttestEndpoint, TAImages: "/ta.json", OperatorKeys: []string{"k"}}); err == nil || !strings.Contains(err.Error(), "requires --release") {
+		t.Errorf("ValidatePinCombination(ta_images without a release) = %v, want it refused", err)
 	}
 	if err := ValidatePinCombination(config.Remote{Mode: config.AttestEndpoint, TAImages: "/ta.json"}); err == nil || !strings.Contains(err.Error(), "requires --operator-keys") {
 		t.Errorf("ValidatePinCombination(ta_images without an operator key) = %v, want it refused", err)

@@ -24,6 +24,7 @@ import (
 	"github.com/confidential-dot-ai/attestation-go/refvalues"
 	"github.com/confidential-dot-ai/attestation-go/remote"
 	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/published"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/release"
 )
 
 // defaultTDXTCBStatuses are the Intel TCB statuses a ta_images remote accepts
@@ -75,6 +76,13 @@ func (e *EndpointAttester) derivePins(ctx context.Context, pins platformPins) (*
 		}
 	}
 	base := e.attestURL.Scheme + "://" + e.attestURL.Host
+	if s.chain.State == nil {
+		trusted, err := e.loadReleases()
+		if err != nil {
+			return nil, err
+		}
+		s.chain.Release = trusted
+	}
 	if err := s.chain.Extend(ctx, get, base); err != nil {
 		return nil, fmt.Errorf("the published chain: %w", err)
 	}
@@ -117,6 +125,27 @@ func (e *EndpointAttester) derivePins(ctx context.Context, pins platformPins) (*
 	}
 	route := sha256.Sum256(state.Routes.Manifest)
 	return &derivedPins{ca: s.ca, nodes: nodes, allowlist: s.chain.Allowlist, routeDigest: hex.EncodeToString(route[:]), policies: s.chain.Policies}, nil
+}
+
+// loadRelease verifies one release directory; tests replace it.
+var loadRelease = release.Load
+
+// loadReleases verifies the remote's releases for the TEE of its ta_images
+// file and returns what they let the chain hold.
+func (e *EndpointAttester) loadReleases() (published.Release, error) {
+	images, err := refvalues.Load(e.remote.TAImages)
+	if err != nil {
+		return published.Release{}, fmt.Errorf("ta_images: %w", err)
+	}
+	var trusted published.Release
+	for _, dir := range e.remote.Releases {
+		r, err := loadRelease(dir, images.Family, e.remote.SigstoreTrustedRoot)
+		if err != nil {
+			return published.Release{}, fmt.Errorf("release %s: %w", dir, err)
+		}
+		trusted.Merge(r)
+	}
+	return trusted, nil
 }
 
 // verifyTAEvidence reads the Trust Authority's mesh CA evidence and verifies

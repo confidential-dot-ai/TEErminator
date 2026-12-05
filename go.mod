@@ -4,10 +4,9 @@ go 1.27.3
 
 require (
 	github.com/confidential-dot-ai/attestation-go v0.8.4
-	github.com/confidential-dot-ai/confidential-kubernetes v0.131.0
+	github.com/confidential-dot-ai/confidential-kubernetes v0.132.1-0.20261205020302-c1199f57cdc9
 	github.com/google/go-tdx-guest v0.3.2-0.20261003001058-b0a2dd8100a0
 	github.com/quic-go/quic-go v0.63.0
-	github.com/sigstore/sigstore-go v1.4.0
 	github.com/spf13/cobra v1.10.2
 )
 
@@ -61,6 +60,7 @@ require (
 	github.com/sigstore/rekor v1.5.5 // indirect
 	github.com/sigstore/rekor-tiles/v2 v2.4.0 // indirect
 	github.com/sigstore/sigstore v1.11.1 // indirect
+	github.com/sigstore/sigstore-go v1.4.0 // indirect
 	github.com/sigstore/timestamp-authority/v2 v2.2.0 // indirect
 	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/theupdateframework/go-tuf/v2 v2.4.2 // indirect

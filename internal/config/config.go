@@ -190,6 +190,11 @@ type Remote struct {
 	// cluster a ta_images remote accepts, one PUBLIC KEY block per entry: the
 	// chain's genesis must be signed by one of them. Required by TAImages.
 	OperatorKeys []string `json:"operator_keys,omitempty"`
+	// Releases are the directories of the C8s releases whose code a
+	// ta_images remote accepts (C8s pkg/release): every node image and
+	// allowlist of the chain, and the Trust Authority's seed, must be of
+	// them. They verify under SigstoreTrustedRoot. Required by TAImages.
+	Releases []string `json:"releases,omitempty"`
 	// StaticAllowlist and InitData belong to the removed sealed-mesh-CA
 	// policy. They are still read so a config that sets them fails closed
 	// instead of silently dropping the pin.

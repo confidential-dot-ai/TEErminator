@@ -230,6 +230,25 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     chain's genesis must be signed by one of these keys. The images
     say the cluster runs a genuine Trust Authority; the operator key is what makes it
     your cluster, since anyone can run the public image under a genesis of their own.
+    The operator key writes the chain, so it chooses the node images and allowlists;
+    `--release <dir>` (repeatable, config key `releases`, with `--sigstore-trusted-root`)
+    bounds that choice to C8s releases you accept, and is required.
+    - Each directory holds a release's `release-statement.json` and `guest-statement.json`
+      with their `.sigstore.json` bundles, the `allowlist-seed-<tee>.json` and
+      `component-set-<tee>.json` of the cluster's CPU TEE, and that TEE's worker guest
+      `manifest.json` as `worker-<tee>-manifest.json`
+      ([verify.md](https://github.com/confidential-dot-ai/confidential-kubernetes/blob/main/docs/verify.md#verify-with-nothing-but-the-routers-address)).
+      Both statements must verify as above (the guest statement signed by
+      `c8s-image-publish.yml` on `main`) and name the same tag and commit; each asset
+      must hash to what they list. `remote add` and the first attestation after each start verify them.
+    - Every nodes entry the chain has held must name only worker images of a release
+      (launch digest, and RTMR[1] and RTMR[2] on TDX). Every allowlist it has held,
+      and the Trust Authority's seed, may run only images of a release, and each
+      component set must be exactly its release's. A chain that ever held anything
+      else fails.
+    - The operator still chooses, within those images, each workload's command,
+      arguments, environment, mounts, secret grants and egress, and the routes.
+      Review them in the allowlist and route manifest the chain names.
     - The attester reads the Trust Authority's chain from `/.well-known/c8s/log` (the
       router serves it with route publication on) and verifies it from its genesis.
       Later attestations apply only the new entries; a chain that does not extend the

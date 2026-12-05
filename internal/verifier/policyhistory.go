@@ -23,8 +23,8 @@ import (
 	"sync"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
-	"github.com/confidential-dot-ai/TEErminator/internal/release"
 	"github.com/confidential-dot-ai/TEErminator/internal/routes"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/release"
 )
 
 // Policy checks a verdict can carry in PolicyCheck.
