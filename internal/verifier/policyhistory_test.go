@@ -62,7 +62,8 @@ func newHistoryNode(t *testing.T, docs ...[]byte) *historyNode {
 
 // remote pins the image and derives the RTMR[3] seed from the operator key.
 func (n *historyNode) remote(t *testing.T) config.Remote {
-	return config.Remote{Mode: config.AttestEndpoint, ImageManifestPath: pinManifest(t), OperatorPubkeyPath: n.anchorPath}
+	return config.Remote{Mode: config.AttestEndpoint, ImageManifestPath: pinManifest(t), OperatorPubkeyPath: n.anchorPath,
+		RouteDigests: []string{hex.EncodeToString(fixtureRouteDigest[:])}}
 }
 
 // signer serves each stored document and a write token for it signed by key;

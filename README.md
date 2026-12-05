@@ -12,11 +12,13 @@ forwards over: `--mode attest-lb` remotes run the full attest-lb verification,
 unattested remotes are probed for reachability, and modes the proxy cannot
 enforce yet report `Failed`. An attest-lb verdict that passed but leaves a property
 unproven, such as a policy history nothing judged, reports `Partial` and names what is
-not proven; the proxy still forwards to it, and logs `partial` and `not_proven` on
-every attestation. Details (the verified measurement, workload name,
+not proven. The proxy refuses to forward to a `Partial` remote, as to a `Failed` one,
+unless it was added with `remote add --allow-partial` (config key `allow_partial`), and
+logs `partial` and `not_proven` on every attestation. Details (the verified measurement, workload name,
 trust mode, route digest and how it was checked, or the failure reason) are printed below the table, and results
 are persisted so `remote ls` shows the last checked status. `status` exits non-zero
-when any remote is `Failed`, so scripts and CI can rely on its exit code.
+when any remote is `Failed`, or `Partial` without `--allow-partial`, so scripts and CI
+can rely on its exit code.
 
 ```
 $ ./teerminator status
@@ -40,9 +42,9 @@ Remotes are deleted with `remote rm`, by local address or by the index printed b
 $ ./teerminator remote rm <local-addr|index>
 ```
 
-For non-attested remotes served by a private CA (e.g. when testing with mkcert certificates), certificates added with `certs add` are appended to the system trust store and used as **upstream** TLS trust anchors. For `--mode attest-lb` remotes they play a different role: the mesh CA is derived from the hardware-committed attestation, so no CA file is needed to connect — a `certs add mesh-ca.pem` is an optional pin that upgrades the verdict from deployment-class to specific-cluster (see below).
+For non-attested remotes served by a private CA (e.g. when testing with mkcert certificates), certificates added with `certs add` are appended to the system trust store and used as **upstream** TLS trust anchors. For `--mode attest-lb` remotes they play a different role: the mesh CA is derived from the hardware-committed attestation, so no CA file is needed to connect — a `certs add mesh-ca.pem` is an optional pin. Once a CA is added, it is enforced: the verdict is specific-cluster when the router's mesh CA is one of the added certificates, and `Failed` (`mesh_ca_not_pinned`) otherwise (see below).
 
-Stored certificates are keyed by their SHA-256 fingerprint, not their subject: any number of CAs sharing a common name can be trusted at once (every c8s cluster's mesh CA is `CN=c8s Mesh CA`), so several clusters verify as specific-cluster concurrently. Only adding the exact same certificate twice is rejected.
+Stored certificates are keyed by their SHA-256 fingerprint, not their subject: any number of CAs sharing a common name can be trusted at once (every c8s cluster's mesh CA is `CN=c8s Mesh CA`), so several clusters verify as specific-cluster concurrently. The added certificates are one pool shared by every remote: an attest-lb remote passes when its router's mesh CA is any of them. Only adding the exact same certificate twice is rejected.
 
 When the upstream's certificate does not match the host you dial — for example a LoadBalancer reached by **raw IP** whose cert only carries an internal DNS SAN like `c8s-tls-lb.c8s-system.svc` — pass `--server-name` on `remote add` to validate the certificate against that name (like `curl --resolve <name>:<port>:<ip>`); the connection still dials the URL host:
 
@@ -63,7 +65,7 @@ A front door configured against the ACME **staging** directory (sensible while t
 $ ./teerminator certs add letsencrypt-staging-root.pem
 ```
 
-The staging root provides chain trust for the acme check only. It is not a mesh-CA pin: the specific-cluster upgrade still requires the cluster's actual mesh CA.
+The staging root provides chain trust for the acme check only. It is not a mesh-CA pin: a root that anchors the serving certificate of the connection being attested is left out of the mesh-CA pins, and the specific-cluster upgrade still requires the cluster's actual mesh CA. A remote in `ta` mode does not use the root to anchor anything, so there it counts as a pin and fails the check unless the cluster's mesh CA is added as well.
 
 ### Attestation modes
 
@@ -110,7 +112,9 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     certificate issued by a public CA.
   - **Pinned CA = specific-cluster.** Adding the cluster's mesh CA with `certs add`
     upgrades the verdict to *specific-cluster* when the committed CA byte-equals the pin
-    ("that particular cluster, not a genuine clone").
+    ("that particular cluster, not a genuine clone"). A committed CA that matches no
+    pinned CA fails the verdict (`mesh_ca_not_pinned`); it never falls back to
+    deployment-class.
   - **Measurements are mandatory.** An empty `--measurements` allowlist is a
     configuration error in this mode, never a permissive default — as is an entry that
     is not a SHA-384 launch digest (96 hex chars), so `--measurements ""` cannot stand
@@ -345,7 +349,9 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     DNS name: on a c8s server node the RTMR[3] launch key must equal the key the router
     verifies its manifest under, so one file pins both. Pass `--route-operator-key`
     when the router runs on a node launched with another key. With none of the three,
-    `status` reports the digest as `unverified`.
+    `status` reports the digest as `unverified` and the verdict is `Partial`: nothing
+    proves where the router sends the traffic, so the proxy refuses it unless
+    `--allow-partial` is set. `--ta-images` takes the route digest from the chain.
     The field changes the attest-lb layout under the same `c8s/attest-lb/v1` binding
     identifier, so this version and a router that predates route-bound evidence do not
     interoperate in either direction.
@@ -364,6 +370,8 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   closed (requests are blocked before reaching the backend).
 
 ```
+# A verdict is Partial, and refused, until the route is pinned too: add --route-digest
+# or --route-operator-key (or --operator-pkey with a DNS name) to the examples below.
 # attest-lb against a mesh-chained (public_tls.mode=ta) front door, deployment-class:
 $ ./teerminator remote add 127.0.0.1:8080 https://<LB-IP>/ \
     --mode attest-lb --server-name c8s-tls-lb.c8s-system.svc \
@@ -405,7 +413,7 @@ $ ./teerminator remote add 127.0.0.1:8087 https://<LB-IP>/ \
     --mode attest-lb --image-manifest ./image-manifest.json \
     --operator-pkey ./operator.pub --trust-operator --trust-operator-key ./operator-keys.pem
 
-# Optional hardening: pin the mesh CA to upgrade the verdict to specific-cluster.
+# Optional hardening: pin the mesh CA. The verdict is specific-cluster; any other CA fails.
 $ ./teerminator certs add ./mesh-ca.pem
 
 # Or take every cluster pin from what the router publishes, given the Trust Authority images you accept.

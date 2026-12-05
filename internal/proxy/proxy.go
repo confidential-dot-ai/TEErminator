@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -539,6 +540,12 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 		slog.Warn("attestation verification failed; refusing to forward",
 			"mode", t.remote.Mode, "remote", t.remote.Remote, "error", err)
 		return [32]byte{}, nil, fmt.Errorf("attestation verification failed: %w", err)
+	}
+	if v.Partial && !t.remote.AllowPartial {
+		err := fmt.Errorf("the verdict is Partial and allow_partial is not set; not proven: %s", strings.Join(v.NotProven, "; "))
+		t.cache.RecordFailure(t.remoteKey, started, err)
+		slog.Warn("attestation partial; refusing to forward", "mode", t.remote.Mode, "remote", t.remote.Remote, "not_proven", v.NotProven)
+		return [32]byte{}, nil, err
 	}
 	expect := &verifier.Expect{Route: v.RouteDigest}
 	if v.Stamp != nil {

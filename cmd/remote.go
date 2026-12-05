@@ -221,6 +221,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		trustKeyFiles []string
 		taImages      string
 		operatorKeys  string
+		allowPartial  bool
 	)
 
 	cmd := &cobra.Command{
@@ -267,6 +268,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				{"--trust-operator-key", strings.Join(trustKeyFiles, ",")},
 				{"--ta-images", taImages},
 				{"--operator-keys", operatorKeys},
+				{"--allow-partial", map[bool]string{true: "true"}[allowPartial]},
 			}); err != nil {
 				return err
 			}
@@ -394,6 +396,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				TrustOperatorKeys:  trustOperatorKeys,
 				TAImages:           taImagesStored,
 				OperatorKeys:       operatorKeyBundle,
+				AllowPartial:       allowPartial,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			if err := cfg.AddRemote(r); err != nil {
@@ -437,6 +440,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
+	f.BoolVar(&allowPartial, "allow-partial", false, "forward even when the verdict is Partial (a passing attestation that leaves a property, such as the route or the policy history, unproven). Without it the proxy refuses to forward on a Partial verdict and `status` exits non-zero. Requires --mode attest-lb")
 	return cmd
 }
 
