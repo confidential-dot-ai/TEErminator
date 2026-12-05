@@ -1048,6 +1048,7 @@ type stampAttester struct {
 	route         string
 	calls         atomic.Int32
 	entered, gate chan struct{}
+	partial       bool
 }
 
 func (a *stampAttester) Attest(context.Context) (*verifier.SessionVerdict, error) {
@@ -1062,7 +1063,35 @@ func (a *stampAttester) Attest(context.Context) (*verifier.SessionVerdict, error
 		LeafNotAfter: a.cert.NotAfter,
 		RouteDigest:  a.route,
 		Stamp:        &verifier.MatchedWorkload{AllowlistDigest: a.allowlist},
+		Partial:      a.partial,
+		NotProven:    []string{"the node's policy history"},
 	}, nil
+}
+
+// TestRequireVerified: a Partial verdict is forwarded over, unless the remote
+// requires Verified.
+func TestRequireVerified(t *testing.T) {
+	var hits atomic.Int32
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		fmt.Fprint(w, "ok")
+	}))
+	defer backend.Close()
+	for _, require := range []bool{false, true} {
+		tr, a := refusalTransport(t, backend, nil, "")
+		tr.remote.RequireVerified, a.partial = require, true
+		req, _ := http.NewRequest("GET", backend.URL, nil)
+		resp, err := tr.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if forwarded := err == nil; forwarded == require {
+			t.Errorf("require_verified=%t: RoundTrip() over a Partial verdict = %v", require, err)
+		}
+	}
+	if hits.Load() != 1 {
+		t.Errorf("backend received %d requests, want 1", hits.Load())
+	}
 }
 
 // TestExpectAllowlist: the verdict's stamp and route digests ride every
