@@ -391,11 +391,17 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		var refusal struct {
-			Error string `json:"error"`
-		}
-		if resp.StatusCode == http.StatusServiceUnavailable && json.Unmarshal(body, &refusal) == nil && refusal.Error == "routes_stale" {
-			return nil, fmt.Errorf("attest-lb: the ingress refuses new attested sessions until its route manifest is fresh again (routes_stale): %s", body)
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			// The front door is shedding load (429) or refusing new attested
+			// sessions until its route manifest is fresh (503 routes_stale).
+			// No attestation happened, so nothing is forwarded: surface the
+			// upstream status and Retry-After to the client rather than
+			// masking a retryable signal as a proxy failure.
+			return nil, &CapacityError{
+				StatusCode: resp.StatusCode,
+				RetryAfter: resp.Header.Get("Retry-After"),
+				Body:       body,
+			}
 		}
 		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %s", resp.StatusCode, body)
 	}

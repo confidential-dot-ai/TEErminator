@@ -2,12 +2,29 @@ package verifier
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 )
+
+// CapacityError is the attest-lb endpoint shedding load: a 429, or a 503
+// (including routes_stale), still returned after getRetrying's bounded retries
+// are exhausted or its Retry-After asked for longer than maxRetryWait. No
+// attestation happened, so no traffic is forwarded; the proxy surfaces
+// StatusCode and RetryAfter to the client rather than masking a retryable
+// upstream signal as a bare 502.
+type CapacityError struct {
+	StatusCode int
+	RetryAfter string
+	Body       []byte
+}
+
+func (e *CapacityError) Error() string {
+	return fmt.Sprintf("attest-lb: front door shedding load (status %d, retry-after %q)", e.StatusCode, e.RetryAfter)
+}
 
 // A router answers 429 or 503 while it sheds load. Each GET the attester makes
 // is retried up to maxFetchRetries times, after the response's Retry-After or
