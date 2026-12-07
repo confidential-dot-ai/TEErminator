@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,13 +19,17 @@ import (
 var errBoom = errors.New("boom: attestation verification failed")
 
 // capacityAttester fails every attestation with a CapacityError, standing in
-// for an attest-lb endpoint that is shedding load (429/503).
+// for an attest-lb endpoint that is shedding load (429/503). calls counts how
+// many attestations actually ran, so a test can assert the cached-failure
+// backoff served a second request without re-attesting.
 type capacityAttester struct {
 	status     int
 	retryAfter string
+	calls      atomic.Int32
 }
 
 func (a *capacityAttester) Attest(context.Context) (*verifier.SessionVerdict, error) {
+	a.calls.Add(1)
 	return nil, &verifier.CapacityError{StatusCode: a.status, RetryAfter: a.retryAfter}
 }
 
@@ -61,31 +66,41 @@ func attestedProxy(t *testing.T, backend *httptest.Server, ea attester) *httptes
 
 // TestBurstUpstream429PassesThrough reproduces the burst bug: when the
 // attest-lb endpoint sheds load with a 429, the proxy must pass the 429 (and
-// its Retry-After) through to the client, not convert it to a bare 502.
+// its Retry-After) through to the client, not convert it to a bare 502. The
+// passthrough is the upstream's own signal relayed, so it carries no
+// proxy-side header. The second request, inside the failure-backoff window,
+// replays the cached CapacityError without re-attesting and still passes the
+// 429 through (not a generic "previously failed" 502).
 func TestBurstUpstream429PassesThrough(t *testing.T) {
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "ok")
+		_, _ = io.WriteString(w, "ok")
 	}))
 	defer backend.Close()
-	front := attestedProxy(t, backend, &capacityAttester{status: http.StatusTooManyRequests, retryAfter: "3"})
+	ca := &capacityAttester{status: http.StatusTooManyRequests, retryAfter: "3"}
+	front := attestedProxy(t, backend, ca)
 
-	resp, err := http.Get(front.URL)
-	if err != nil {
-		t.Fatal(err)
+	for _, label := range []string{"fresh", "cached-backoff"} {
+		resp, err := http.Get(front.URL)
+		if err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusTooManyRequests {
+			t.Errorf("%s: status = %d, want 429 (upstream capacity passed through, never a 502)", label, resp.StatusCode)
+		}
+		if got := resp.Header.Get("Retry-After"); got != "3" {
+			t.Errorf("%s: Retry-After = %q, want %q", label, got, "3")
+		}
+		if got := resp.Header.Get(proxyGeneratedHeader); got != "" {
+			t.Errorf("%s: %s = %q, want absent on an upstream capacity passthrough", label, proxyGeneratedHeader, got)
+		}
+		if len(body) == 0 {
+			t.Errorf("%s: body is empty; the response must carry a body", label)
+		}
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusTooManyRequests {
-		t.Errorf("status = %d, want 429 (upstream capacity passed through, never a 502)", resp.StatusCode)
-	}
-	if got := resp.Header.Get("Retry-After"); got != "3" {
-		t.Errorf("Retry-After = %q, want %q", got, "3")
-	}
-	if resp.Header.Get(proxyGeneratedHeader) != "true" {
-		t.Errorf("%s header missing; a proxy-generated response must be labelled", proxyGeneratedHeader)
-	}
-	if len(body) == 0 {
-		t.Error("body is empty; a proxy-generated response must carry a body")
+	if got := ca.calls.Load(); got != 1 {
+		t.Errorf("attestations = %d, want 1 (the second request must replay the cached capacity refusal, not re-attest)", got)
 	}
 }
 
@@ -95,7 +110,7 @@ func TestBurstUpstream429PassesThrough(t *testing.T) {
 // bare empty-body 502.
 func TestBurstProxyErrorHasBodyAndHeader(t *testing.T) {
 	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "ok")
+		_, _ = io.WriteString(w, "ok")
 	}))
 	defer backend.Close()
 	front := attestedProxy(t, backend, &errAttester{err: errBoom})
@@ -104,7 +119,7 @@ func TestBurstProxyErrorHasBodyAndHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502", resp.StatusCode)

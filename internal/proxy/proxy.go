@@ -83,19 +83,21 @@ func Start(ctx context.Context, localAddr, remoteURL, token string) (*Tunnel, er
 	return StartWithOptions(ctx, localAddr, remoteURL, Options{Remote: config.Remote{Token: token}})
 }
 
-// proxyGeneratedHeader labels every response TEErminator writes itself (as
-// opposed to one forwarded from the attested upstream), so a client can tell a
-// proxy-side outcome from a backend one.
+// proxyGeneratedHeader labels a response TEErminator generates for a proxy-side
+// failure (a 502), as opposed to a status passed through from the attested
+// upstream. A client uses it to tell a proxy fault from an upstream signal: an
+// upstream capacity passthrough (429/503) is identified by its status and
+// Retry-After and deliberately does NOT carry this header.
 const proxyGeneratedHeader = "X-TEErminator-Proxy-Error"
 
 // proxyErrorHandler replaces httputil.ReverseProxy's default, which writes a
 // bare 502 with no body. A CapacityError (the front door shedding load before
 // any attestation) is passed through with its upstream status and Retry-After,
-// never converted to a 502. Every other proxy-side failure fails closed as a
-// 502 but carries a body and the proxy-side header, so it is never an empty,
+// never converted to a 502; it is the upstream's own signal relayed, so it
+// carries no proxy-side header. Every other proxy-side failure fails closed as
+// a 502 that carries a body and the proxy-side header, so it is never an empty,
 // unattributable 502.
 func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
-	rw.Header().Set(proxyGeneratedHeader, "true")
 	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	var capErr *verifier.CapacityError
 	if errors.As(err, &capErr) {
@@ -107,6 +109,7 @@ func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
 		return
 	}
 	slog.Warn("proxy error", "url", req.URL.Redacted(), "error", err)
+	rw.Header().Set(proxyGeneratedHeader, "true")
 	rw.WriteHeader(http.StatusBadGateway)
 	fmt.Fprintf(rw, "TEErminator could not complete the attested request: %v\n", err)
 }

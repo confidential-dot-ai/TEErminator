@@ -1806,11 +1806,12 @@ func TestAttestLBCapacityPassthrough(t *testing.T) {
 		retryAfter string
 		body       string
 		wantCap    bool
+		wantErr    string
 	}{
-		{"429 with retry-after", http.StatusTooManyRequests, "7", `{"error":"busy"}`, true},
-		{"503 routes_stale", http.StatusServiceUnavailable, "", `{"error":"routes_stale"}`, true},
-		{"503 with retry-after", http.StatusServiceUnavailable, "7", `{"error":"routes_unavailable"}`, true},
-		{"non-capacity 400", http.StatusBadRequest, "", "bad request", false},
+		{"429 with retry-after", http.StatusTooManyRequests, "7", `{"error":"busy"}`, true, "shedding load"},
+		{"503 routes_stale", http.StatusServiceUnavailable, "", `{"error":"routes_stale"}`, true, "routes_stale"},
+		{"503 with retry-after", http.StatusServiceUnavailable, "7", `{"error":"routes_unavailable"}`, true, "shedding load"},
+		{"non-capacity 400", http.StatusBadRequest, "", "bad request", false, "attestation endpoint returned 400"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1848,6 +1849,9 @@ func TestAttestLBCapacityPassthrough(t *testing.T) {
 			}
 			if capErr.RetryAfter != tc.retryAfter {
 				t.Errorf("CapacityError.RetryAfter = %q, want %q", capErr.RetryAfter, tc.retryAfter)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.wantErr)
 			}
 		})
 	}

@@ -23,6 +23,12 @@ type CapacityError struct {
 }
 
 func (e *CapacityError) Error() string {
+	// Preserve the routes_stale diagnostic a 503 carries: attesting again does
+	// not help until the router's route manifest is fresh, and direct callers
+	// (proxy.Check) surface this message.
+	if e.StatusCode == http.StatusServiceUnavailable && bytes.Contains(e.Body, []byte("routes_stale")) {
+		return "attest-lb: the ingress refuses new attested sessions until its route manifest is fresh again (routes_stale)"
+	}
 	return fmt.Sprintf("attest-lb: front door shedding load (status %d, retry-after %q)", e.StatusCode, e.RetryAfter)
 }
 
