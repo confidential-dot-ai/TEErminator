@@ -673,8 +673,9 @@ func isSNPPlatform(p teetypes.PlatformType) bool {
 // enforce applies the platform pins to the verified claims, recording what was
 // enforced in the verdict. It fails closed on any pin whose platform does not
 // match the evidence, on absent or malformed claims, and on any mismatch —
-// never an ignored option. measured is the bundle's measured-policy journal,
-// read only against an RTMR[3] pin.
+// never an ignored option. measured is the bundle's measured-policy journal:
+// an RTMR[3] pin replays it, and without one a listed journal leaves the
+// verdict Partial.
 func (p platformPins) enforce(platform teetypes.PlatformType, res *teetypes.VerificationResult, v *SessionVerdict, measured []string) error {
 	if (p.image != nil || p.rtmr3 != nil || len(p.rtmrs) > 0) && !isTDXPlatform(platform) {
 		return fmt.Errorf("a TDX pin (image manifest / RTMR pin / RTMR[3] seed) is set but the evidence platform is %q: runtime measurement registers exist only on TDX, so this policy cannot be enforced against %q evidence", platform, platform)
@@ -733,7 +734,14 @@ func (p platformPins) enforce(platform teetypes.PlatformType, res *teetypes.Veri
 		return fmt.Errorf("cannot enforce the init-data pin: the verifier reported no init-data match")
 	}
 	if p.rtmr3 == nil && p.nodes == nil && len(measured) > 0 {
-		v.addWarning(fmt.Sprintf("the evidence lists %d measured policies, but no RTMR[3] seed is pinned (operator_pubkey_path or expected_rtmr3), so they were not replayed or judged", len(measured)))
+		if err := checkMeasuredPolicies(measured); err != nil {
+			return err
+		}
+		reason := "no RTMR[3] seed is pinned (operator_pubkey_path, expected_rtmr3 or rtmrs 3=, beside image_manifest_path)"
+		if !isTDXPlatform(platform) {
+			reason = fmt.Sprintf("%q evidence has no RTMR[3] to replay them from", platform)
+		}
+		v.demote(fmt.Sprintf("the node's policy history: the evidence lists %d measured policies, but %s, so they were not replayed or judged", len(measured), reason))
 	}
 	if p.rtmr3 != nil {
 		if len(measured) == 0 {
@@ -770,18 +778,27 @@ const maxMeasuredPolicies = 256
 
 var canonicalPolicyDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
+// checkMeasuredPolicies rejects an oversized journal and any entry that is not
+// a canonical digest.
+func checkMeasuredPolicies(measured []string) error {
+	if len(measured) > maxMeasuredPolicies {
+		return fmt.Errorf("the bundle lists %d measured policies, more than %d", len(measured), maxMeasuredPolicies)
+	}
+	for _, d := range measured {
+		if !canonicalPolicyDigest.MatchString(d) {
+			return fmt.Errorf("measured policy %q is not sha256:<64 lowercase hex>", d)
+		}
+	}
+	return nil
+}
+
 // replayRTMR3 accepts the quoted RTMR[3] when it equals seed, or seed
 // extended with the first n entries of measured for some n, and records those
 // n entries on the verdict. The journal is read after the quote, so it may
 // run ahead of the register; any malformed or oversized journal fails closed.
 func replayRTMR3(res *teetypes.VerificationResult, seed [RegisterSize]byte, measured []string, v *SessionVerdict) ([RegisterSize]byte, error) {
-	if len(measured) > maxMeasuredPolicies {
-		return seed, fmt.Errorf("cannot enforce the RTMR[3] pin: the bundle lists %d measured policies, more than %d", len(measured), maxMeasuredPolicies)
-	}
-	for _, d := range measured {
-		if !canonicalPolicyDigest.MatchString(d) {
-			return seed, fmt.Errorf("cannot enforce the RTMR[3] pin: measured policy %q is not sha256:<64 lowercase hex>", d)
-		}
+	if err := checkMeasuredPolicies(measured); err != nil {
+		return seed, fmt.Errorf("cannot enforce the RTMR[3] pin: %w", err)
 	}
 	got, err := rtmrClaim(res, 3)
 	if err != nil {
