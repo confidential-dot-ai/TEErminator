@@ -1794,23 +1794,31 @@ func TestValidateMeasurementsNormalizes(t *testing.T) {
 	}
 }
 
-// TestAttestLBRefusalMessage: a routes_stale refusal says that attesting
-// again does not help; other refusals keep the generic message.
-func TestAttestLBRefusalMessage(t *testing.T) {
+// TestAttestLBCapacityPassthrough: a 429 or a 503 (load shedding, including
+// routes_stale) from the attest-lb endpoint is surfaced as a CapacityError
+// carrying the upstream status and Retry-After, so the proxy passes the
+// retryable signal through instead of masking it as a failure. Any other
+// non-200 keeps the generic error and never becomes a CapacityError.
+func TestAttestLBCapacityPassthrough(t *testing.T) {
 	tests := []struct {
-		name   string
-		status int
-		body   string
-		want   string
+		name       string
+		status     int
+		retryAfter string
+		body       string
+		wantCap    bool
+		wantErr    string
 	}{
-		{"routes stale", http.StatusServiceUnavailable, `{"error":"routes_stale","message":"the applied route manifest is stale"}`, "refuses new attested sessions until its route manifest is fresh again (routes_stale)"},
-		{"routes unavailable", http.StatusServiceUnavailable, `{"error":"routes_unavailable","message":"no route manifest is applied yet"}`, "attestation endpoint returned 503"},
-		{"plain text", http.StatusServiceUnavailable, "routes_stale", "attestation endpoint returned 503"},
-		{"other status", http.StatusTooManyRequests, `{"error":"routes_stale"}`, "attestation endpoint returned 429"},
+		{"429 with retry-after", http.StatusTooManyRequests, "7", `{"error":"busy"}`, true, "shedding load"},
+		{"503 routes_stale", http.StatusServiceUnavailable, "", `{"error":"routes_stale"}`, true, "routes_stale"},
+		{"503 with retry-after", http.StatusServiceUnavailable, "7", `{"error":"routes_unavailable"}`, true, "shedding load"},
+		{"non-capacity 400", http.StatusBadRequest, "", "bad request", false, "attestation endpoint returned 400"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
 				w.WriteHeader(tc.status)
 				fmt.Fprint(w, tc.body)
 			}))
@@ -1820,8 +1828,30 @@ func TestAttestLBRefusalMessage(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = ea.Attest(context.Background())
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("Attest() = %v, want an error containing %q", err, tc.want)
+			if err == nil {
+				t.Fatalf("Attest() = nil, want an error")
+			}
+			var capErr *CapacityError
+			if !tc.wantCap {
+				if errors.As(err, &capErr) {
+					t.Fatalf("Attest() = %v, want a non-capacity error", err)
+				}
+				if !strings.Contains(err.Error(), fmt.Sprintf("attestation endpoint returned %d", tc.status)) {
+					t.Fatalf("Attest() = %v, want the generic endpoint error", err)
+				}
+				return
+			}
+			if !errors.As(err, &capErr) {
+				t.Fatalf("Attest() = %v, want a *CapacityError", err)
+			}
+			if capErr.StatusCode != tc.status {
+				t.Errorf("CapacityError.StatusCode = %d, want %d", capErr.StatusCode, tc.status)
+			}
+			if capErr.RetryAfter != tc.retryAfter {
+				t.Errorf("CapacityError.RetryAfter = %q, want %q", capErr.RetryAfter, tc.retryAfter)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.wantErr)
 			}
 		})
 	}

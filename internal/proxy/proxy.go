@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -82,6 +83,37 @@ func Start(ctx context.Context, localAddr, remoteURL, token string) (*Tunnel, er
 	return StartWithOptions(ctx, localAddr, remoteURL, Options{Remote: config.Remote{Token: token}})
 }
 
+// proxyGeneratedHeader labels a response TEErminator generates for a proxy-side
+// failure (a 502), as opposed to a status passed through from the attested
+// upstream. A client uses it to tell a proxy fault from an upstream signal: an
+// upstream capacity passthrough (429/503) is identified by its status and
+// Retry-After and deliberately does NOT carry this header.
+const proxyGeneratedHeader = "X-TEErminator-Proxy-Error"
+
+// proxyErrorHandler replaces httputil.ReverseProxy's default, which writes a
+// bare 502 with no body. A CapacityError (the front door shedding load before
+// any attestation) is passed through with its upstream status and Retry-After,
+// never converted to a 502; it is the upstream's own signal relayed, so it
+// carries no proxy-side header. Every other proxy-side failure fails closed as
+// a 502 that carries a body and the proxy-side header, so it is never an empty,
+// unattributable 502.
+func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
+	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	var capErr *verifier.CapacityError
+	if errors.As(err, &capErr) {
+		if capErr.RetryAfter != "" {
+			rw.Header().Set("Retry-After", capErr.RetryAfter)
+		}
+		rw.WriteHeader(capErr.StatusCode)
+		fmt.Fprintf(rw, "upstream front door is shedding load (status %d); the attested session was not established, retry\n", capErr.StatusCode)
+		return
+	}
+	slog.Warn("proxy error", "url", req.URL.Redacted(), "error", err)
+	rw.Header().Set(proxyGeneratedHeader, "true")
+	rw.WriteHeader(http.StatusBadGateway)
+	fmt.Fprintf(rw, "TEErminator could not complete the attested request: %v\n", err)
+}
+
 // StartWithOptions is Start with explicit attestation enforcement options.
 func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Options) (*Tunnel, error) {
 	target, err := url.Parse(remoteURL)
@@ -110,7 +142,8 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 				r.Out.Header.Set("Authorization", "Bearer "+token)
 			}
 		},
-		Transport: transport,
+		Transport:    transport,
+		ErrorHandler: proxyErrorHandler,
 	}
 
 	// watchCtx is derived from the parent; cancelling it (or the parent)
@@ -339,8 +372,15 @@ func newH3Transport(target *url.URL, opts Options) (*h3Transport, error) {
 		fallback: &http.Transport{
 			TLSClientConfig:   fallbackTLS,
 			ForceAttemptHTTP2: true,
-			MaxIdleConns:      100,
-			IdleConnTimeout:   90 * time.Second,
+			// Sized for bursts of concurrent attested sessions to one front
+			// door: the default MaxIdleConnsPerHost of 2 forces a dial per
+			// request once more than two run at once, and that connection
+			// churn is what turns a burst into dial/reset errors (bare 502s).
+			// MaxConnsPerHost stays unlimited so concurrency is never queued
+			// behind a cap.
+			MaxIdleConns:        256,
+			MaxIdleConnsPerHost: 256,
+			IdleConnTimeout:     90 * time.Second,
 		},
 		remote:    opts.Remote,
 		ea:        ea,
@@ -599,6 +639,16 @@ func (t *h3Transport) verdict(ctx context.Context) ([32]byte, *verifier.Expect, 
 	if fresh {
 		t.attestMu.Unlock()
 		if !ok {
+			// Replay a cached capacity refusal (an upstream 429/503) so the
+			// backoff window passes the same status through rather than a
+			// generic failure that the ErrorHandler would turn into a 502.
+			// Other cached failures keep the generic message.
+			if cached := t.cache.FailureError(t.remoteKey); cached != nil {
+				var capErr *verifier.CapacityError
+				if errors.As(cached, &capErr) {
+					return [32]byte{}, nil, cached
+				}
+			}
 			return [32]byte{}, nil, fmt.Errorf("attestation previously failed for %s", t.remoteKey)
 		}
 		return leaf, expect, nil
@@ -630,6 +680,16 @@ func (t *h3Transport) attest(ctx context.Context) ([32]byte, *verifier.Expect, e
 	v, err := t.ea.Attest(ctx)
 	if err != nil {
 		t.cache.RecordFailure(t.remoteKey, started, err)
+		var capErr *verifier.CapacityError
+		if errors.As(err, &capErr) {
+			// Not a verification failure: the front door is busy. The error is
+			// returned unwrapped so the proxy's ErrorHandler can pass the
+			// upstream status and Retry-After through to the client.
+			slog.Info("front door shedding load; passing the status through",
+				"mode", t.remote.Mode, "remote", t.remote.Remote,
+				"status", capErr.StatusCode, "retry_after", capErr.RetryAfter)
+			return [32]byte{}, nil, err
+		}
 		slog.Warn("attestation verification failed; refusing to forward",
 			"mode", t.remote.Mode, "remote", t.remote.Remote, "error", err)
 		return [32]byte{}, nil, fmt.Errorf("attestation verification failed: %w", err)

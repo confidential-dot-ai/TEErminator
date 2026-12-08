@@ -138,6 +138,16 @@ func (c *SessionCache) FreshSession(key string) (leaf [32]byte, expect *Expect, 
 	return v.leaf, v.expect, true, v.ok
 }
 
+// FailureError returns the error stored for key's cached verdict, or nil when
+// there is none. The caller pairs it with a FreshSession that reports a cached
+// failure, to surface that failure's cause (e.g. an upstream 429) rather than
+// a generic "previously failed".
+func (c *SessionCache) FailureError(key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state[key].err
+}
+
 // Invalidate drops any cached verdict for key, forcing re-verification.
 func (c *SessionCache) Invalidate(key string) {
 	c.mu.Lock()
