@@ -319,3 +319,27 @@ func checkTCBFloor(tcb teetypes.TcbInfo, floor *teetypes.SnpTcb) error {
 	}
 	return nil
 }
+
+// checkTDXCompleteness applies the TDX completeness rule.
+// INVARIANT: platform is the verified one and v.TrustMode is final.
+//
+// TDX completeness rule: MRTD (the only register the launch-digest
+// allowlist covers on TDX) measures just the TDVF firmware, so without an
+// image pin the guest kernel (RTMR[1]) and rootfs (RTMR[2]) are unmeasured.
+// A deployment-class verdict rests on that measurement policy alone and is
+// refused; a specific-cluster verdict additionally rests on the operator's
+// mesh-CA pin, so it passes with a prominent warning instead. SNP needs no
+// equivalent: its launch digest (with kernel-hashes) already covers
+// firmware, kernel, initrd, and cmdline. Keying on pins.image says exactly
+// "the full tuple was enforced": enforce already failed the verdict
+// closed unless the launch digest byte-equalled this manifest's MRTD, so a
+// run that reaches here with a manifest matched all three registers.
+func checkTDXCompleteness(platform teetypes.PlatformType, pins platformPins, v *SessionVerdict) error {
+	if isTDXPlatform(platform) && !pins.imagePinned() {
+		if v.TrustMode == TrustDeploymentClass {
+			return fmt.Errorf("attest-lb: configuration error: deployment-class trust over TDX evidence needs an image pin — the measurement allowlist covers only MRTD, which measures the TDVF firmware, so the guest kernel and rootfs are unmeasured; pin the full MRTD+RTMR[1]+RTMR[2] tuple with `remote add --image-manifest`")
+		}
+		v.addWarning("TDX policy covers MRTD only — the guest kernel (RTMR[1]) and rootfs (RTMR[2]) are UNMEASURED by this policy; pin the full image tuple with `remote add --image-manifest`")
+	}
+	return nil
+}
