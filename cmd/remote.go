@@ -309,21 +309,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 					return err
 				}
 			}
-			// How the pins relate to each other is one rule set, shared with
-			// the verifier so a config the CLI refuses to write is also a
-			// config the daemon refuses to run.
-			if err := verifier.ValidatePinCombination(config.Remote{
-				Mode: attestMode, Measurements: measurements, ImageManifestPath: imageManifest, ExpectedRTMR3: rtmr3Stored,
-				OperatorPubkeyPath: operatorPkey, RTMRs: rtmrs, InitDataDigest: initData, SandboxID: sandboxID,
-				ComponentSets: componentSets, RouteOperatorKeys: routeOperatorKeys, RouteFloor: routesFloor,
-				PinnedPolicies: pinPolicies, SigstoreTrustedRoot: trustedRoot, TrustOperator: trustOperator, TrustOperatorKeys: trustOperatorKeys,
-				TAImages: taImages, OperatorKeys: operatorKeyBundle, AllowlistPath: allowlistPath, RouteDigests: routeDigests,
-			}); err != nil {
-				return err
-			}
 			if len(measurements) > 0 {
-				// Store the canonical form; ValidatePinCombination has already
-				// rejected bad entries, so this cannot fail.
 				if measurements, err = verifier.ValidateMeasurements(measurements); err != nil {
 					return err
 				}
@@ -358,16 +344,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				return err
 			}
 
-			cfg, err := config.Load()
-			if err != nil {
-				return fmt.Errorf("loading config: %w", err)
-			}
-
 			serverName, defaulted := defaultServerName(remoteURL, serverName)
-			if defaulted {
-				fmt.Printf("Note: %s is reached by IP and no --server-name was given; defaulting the TLS server name to %q (the standard c8s LB SAN). Pass --server-name (e.g. the IP itself, for a cert with an IP SAN) to override.\n",
-					remoteURL, defaultC8sServerName)
-			}
 
 			r := config.Remote{
 				Local:              localAddr,
@@ -400,6 +377,19 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				AllowPartial:       allowPartial,
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
+			// INVARIANT: the remote checked here is the remote stored.
+			if err := verifier.ValidatePinCombination(r); err != nil {
+				return err
+			}
+
+			cfg, err := config.Load()
+			if err != nil {
+				return fmt.Errorf("loading config: %w", err)
+			}
+			if defaulted {
+				fmt.Printf("Note: %s is reached by IP and no --server-name was given; defaulting the TLS server name to %q (the standard c8s LB SAN). Pass --server-name (e.g. the IP itself, for a cert with an IP SAN) to override.\n",
+					remoteURL, defaultC8sServerName)
+			}
 			if err := cfg.AddRemote(r); err != nil {
 				return err
 			}
