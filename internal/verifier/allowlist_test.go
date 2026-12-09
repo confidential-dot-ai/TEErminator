@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
 // servedDoc is a canonical-allowlist document whose byte string a JSON round
@@ -260,7 +262,7 @@ func TestAttestReadsStampWithoutPins(t *testing.T) {
 	t.Run("damaged stamp fails closed with no pin set", func(t *testing.T) {
 		digest := sha256.Sum256(defaultAllowlistRaw)
 		good := stampExt(t, "api", "7", digest[:])
-		bad := pkix.Extension{Id: oidMatchedWorkload, Value: good.Value[:len(good.Value)-2]}
+		bad := pkix.Extension{Id: armtls.OIDMatchedWorkload, Value: good.Value[:len(good.Value)-2]}
 		f := newLBFixture(t, fixtureOpts{stampExts: []pkix.Extension{bad}})
 		ts := f.newServer(t, bundleSpec{})
 		_, err := newLBAttester(t, ts, measuredRemote(), nil).Attest(context.Background())

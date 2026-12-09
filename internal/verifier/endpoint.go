@@ -33,6 +33,7 @@ import (
 	"github.com/confidential-dot-ai/attestation-go/attestation/teeverify"
 	"github.com/confidential-dot-ai/attestation-go/remote"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
 // ErrNotImplemented is returned for attestation modes that are defined but not
@@ -143,7 +144,7 @@ type SessionVerdict struct {
 	// second handshake. It is CA-vouched, not hardware-attested: the hardware
 	// evidence binds the mesh leaf into the transcript, and the mesh CA's
 	// signature over that leaf is what vouches for the stamp inside it.
-	Stamp *MatchedWorkload
+	Stamp *armtls.MatchedWorkload
 	// RouteDigest is the attested route digest (64 lowercase hex): the route
 	// manifest the router had applied when it admitted this handshake. Later
 	// requests may be routed by a newer manifest without new evidence.
@@ -552,7 +553,7 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	// attestation — a present-but-damaged stamp is an error even unpinned, a
 	// verifier must not read damage as absence — and ENFORCED only when the
 	// remote pins a workload name or an allowlist file.
-	stamp, err := matchedWorkloadFromCert(meshLeaf)
+	stamp, err := armtls.MatchedWorkloadFromCert(meshLeaf)
 	if err != nil {
 		return nil, fmt.Errorf("attest-lb: workload policy: %w", err)
 	}
@@ -1090,10 +1091,10 @@ func checkValidity(cert *x509.Certificate, now time.Time) error {
 // carried by the committed (chain-verified) mesh leaf, fail closed: with a pin
 // set, an absent, mismatched, or unresolvable stamp is an error. stamp is nil
 // when the leaf carries none (a malformed or duplicated one never reaches
-// here — matchedWorkloadFromCert already failed). workload is the pinned
+// here — armtls.MatchedWorkloadFromCert already failed). workload is the pinned
 // name, "" for none. With a pinned allowlist, raw read from source, its
 // components section must also hold set, the leaf's component set.
-func checkWorkloadPolicy(stamp *MatchedWorkload, set *ComponentSet, workload string, raw []byte, source string) error {
+func checkWorkloadPolicy(stamp *armtls.MatchedWorkload, set *ComponentSet, workload string, raw []byte, source string) error {
 	if stamp == nil {
 		return fmt.Errorf("workload policy: pin set but the mesh leaf carries no matched-workload stamp")
 	}

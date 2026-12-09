@@ -28,8 +28,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
 // allowlistRoute is the served allowlist document's path, at the front door's
@@ -123,7 +126,7 @@ func (e *AllowlistDigestMismatch) diagnosis() string {
 // leaf, though the digest — not the channel — is what makes the returned bytes
 // trustworthy. stamp and set must come from a chain-verified mesh leaf
 // (SessionVerdict.Stamp and SessionVerdict.ComponentSet); set may be nil.
-func FetchAllowlist(ctx context.Context, client *http.Client, baseURL string, stamp *MatchedWorkload, set *ComponentSet) (*FetchedAllowlist, error) {
+func FetchAllowlist(ctx context.Context, client *http.Client, baseURL string, stamp *armtls.MatchedWorkload, set *ComponentSet) (*FetchedAllowlist, error) {
 	if stamp == nil {
 		return nil, fmt.Errorf("allowlist fetch: the attested mesh leaf carries no matched-workload stamp, so there is nothing to check a served document against")
 	}
@@ -199,7 +202,7 @@ func FetchAllowlist(ctx context.Context, client *http.Client, baseURL string, st
 // bytes exactly as read or received must equal the stamp's digest, and the
 // stamped workload must resolve in the parsed document at now. Parsing only
 // ever resolves the name — the digest is never taken over a reserialization.
-func checkAllowlistBytes(raw []byte, stamp *MatchedWorkload, now time.Time) (*PinnedAllowlist, error) {
+func checkAllowlistBytes(raw []byte, stamp *armtls.MatchedWorkload, now time.Time) (*PinnedAllowlist, error) {
 	digest := sha256.Sum256(raw)
 	if !bytes.Equal(digest[:], stamp.AllowlistDigest) {
 		return nil, &AllowlistDigestMismatch{
@@ -231,6 +234,10 @@ func versionFromETag(etag string) string {
 	}
 	return v
 }
+
+// allowlistVersionPattern is the canonical positive decimal integer the store's
+// monotonic version counter emits: 1–20 ASCII digits, no leading zero.
+var allowlistVersionPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
 // compareAllowlistVersions orders two store version counters the way the
 // canonical decimal encoding allows — by length, then lexically. ok is false

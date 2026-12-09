@@ -13,7 +13,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
+
+// componentSetASN1 builds stamps the C8s encoder refuses.
+type componentSetASN1 struct {
+	Version string `asn1:"utf8"`
+	Digest  []byte
+}
 
 // componentSetVectors is testdata/componentsets/vectors.json, generated with
 // C8s from authored.json (see generate.go there).
@@ -61,7 +69,7 @@ func componentSetExt(t *testing.T, version string, digest []byte) pkix.Extension
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pkix.Extension{Id: oidComponentSet, Value: value}
+	return pkix.Extension{Id: armtls.OIDComponentSet, Value: value}
 }
 
 func TestUnmarshalComponentSetC8sVectors(t *testing.T) {
@@ -71,12 +79,13 @@ func TestUnmarshalComponentSetC8sVectors(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := unmarshalComponentSet(der)
+		set, err := armtls.UnmarshalComponentSet(der)
 		if err != nil {
-			t.Fatalf("unmarshalComponentSet(%s) = %v, want the C8s vector to parse", v.ExtensionDER, err)
+			t.Fatalf("UnmarshalComponentSet(%s) = %v, want the C8s vector to parse", v.ExtensionDER, err)
 		}
+		got := (*ComponentSet)(set)
 		if want := version + " " + v.Digest; got.String() != want {
-			t.Errorf("unmarshalComponentSet(%s) = %s, want %s", v.ExtensionDER, got, want)
+			t.Errorf("UnmarshalComponentSet(%s) = %s, want %s", v.ExtensionDER, got, want)
 		}
 	}
 }
@@ -87,8 +96,8 @@ func TestUnmarshalComponentSetPreRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unmarshalComponentSet(der); err != nil {
-		t.Fatalf("unmarshalComponentSet() = %v, want a pre-release version accepted", err)
+	if _, err := armtls.UnmarshalComponentSet(der); err != nil {
+		t.Fatalf("UnmarshalComponentSet() = %v, want a pre-release version accepted", err)
 	}
 }
 
@@ -128,9 +137,9 @@ func TestUnmarshalComponentSetRejects(t *testing.T) {
 		{"not a sequence", marshal("0.43.0"), "unmarshal component set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := unmarshalComponentSet(tc.der)
+			got, err := armtls.UnmarshalComponentSet(tc.der)
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("unmarshalComponentSet(%x) = %v, %v, want an error containing %q", tc.der, got, err, tc.wantErr)
+				t.Fatalf("UnmarshalComponentSet(%x) = %v, %v, want an error containing %q", tc.der, got, err, tc.wantErr)
 			}
 		})
 	}
@@ -319,7 +328,7 @@ func TestAttestLBComponentSet(t *testing.T) {
 			exts := []pkix.Extension{routerStamp(t)}
 			switch {
 			case tc.rawExt != nil:
-				exts = append(exts, pkix.Extension{Id: oidComponentSet, Value: tc.rawExt})
+				exts = append(exts, pkix.Extension{Id: armtls.OIDComponentSet, Value: tc.rawExt})
 			case tc.set != nil:
 				exts = append(exts, componentSetExt(t, tc.set.Version, tc.set.Digest))
 			}
