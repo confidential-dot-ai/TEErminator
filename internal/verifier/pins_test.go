@@ -10,8 +10,23 @@ import (
 	"testing"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
+// c8sSandboxExt is the sandbox ID extension as C8s encodes it, a UTF8String.
+func c8sSandboxExt(t *testing.T, id string) pkix.Extension {
+	t.Helper()
+	ext, err := armtls.MarshalSandboxIDExtension(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tag := ext.Value[0]; tag != asn1.TagUTF8String {
+		t.Fatalf("C8s encodes the sandbox ID with ASN.1 tag %d, want UTF8String (%d)", tag, asn1.TagUTF8String)
+	}
+	return ext
+}
+
+// sandboxExt is the sandbox ID extension as an IA5String.
 func sandboxExt(t *testing.T, id string) pkix.Extension {
 	t.Helper()
 	value, err := asn1.MarshalWithParams(id, "ia5")
@@ -33,6 +48,7 @@ func TestAttestLBSandboxID(t *testing.T) {
 		wantErr string
 	}{
 		{name: "reported unpinned", exts: func(t *testing.T) []pkix.Extension { return []pkix.Extension{stamp(t), sandboxExt(t, "abc123")} }, want: "abc123"},
+		{name: "UTF8String ID reported", exts: func(t *testing.T) []pkix.Extension { return []pkix.Extension{stamp(t), c8sSandboxExt(t, "abc123")} }, want: "abc123"},
 		{name: "pin matches", exts: func(t *testing.T) []pkix.Extension { return []pkix.Extension{stamp(t), sandboxExt(t, "abc123")} }, pin: "abc123", want: "abc123"},
 		{name: "pin mismatch", exts: func(t *testing.T) []pkix.Extension { return []pkix.Extension{stamp(t), sandboxExt(t, "abc123")} }, pin: "other", wantErr: "does not match the pinned"},
 		{name: "pin without the extension", exts: func(t *testing.T) []pkix.Extension { return []pkix.Extension{stamp(t)} }, pin: "abc123", wantErr: "carries no sandbox ID"},
