@@ -33,6 +33,7 @@ import (
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 	"github.com/confidential-dot-ai/attestation-go/attestation/teetypes"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
 //go:embed testdata/attestation.json
@@ -171,7 +172,7 @@ func stampExt(t *testing.T, name, version string, digest []byte) pkix.Extension 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pkix.Extension{Id: oidMatchedWorkload, Value: value}
+	return pkix.Extension{Id: armtls.OIDMatchedWorkload, Value: value}
 }
 
 // lbFixture is a full in-test chain: mesh CA -> mesh leaf (stamped) and
@@ -1045,7 +1046,7 @@ func TestAttestLBWorkloadPolicy(t *testing.T) {
 	t.Run("malformed stamp fails closed", func(t *testing.T) {
 		digest := sha256.Sum256(defaultAllowlistRaw)
 		good := stampExt(t, "api", "7", digest[:])
-		bad := pkix.Extension{Id: oidMatchedWorkload, Value: good.Value[:len(good.Value)-2]}
+		bad := pkix.Extension{Id: armtls.OIDMatchedWorkload, Value: good.Value[:len(good.Value)-2]}
 		f := newLBFixture(t, fixtureOpts{stampExts: []pkix.Extension{bad}})
 		_, err := attest(t, f, config.Remote{WorkloadName: "api"})
 		if err == nil || !strings.Contains(err.Error(), "workload policy") {

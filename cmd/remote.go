@@ -21,6 +21,7 @@ import (
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
 	"github.com/confidential-dot-ai/attestation-go/refvalues"
 	"github.com/confidential-dot-ai/attestation-go/runtimemeasure"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/workloadname"
 	"github.com/spf13/cobra"
 )
 
@@ -64,8 +65,8 @@ func newRemoteCmd(name string) *cobra.Command {
 // name must resolve in the document. It returns the allowlist path to store
 // (absolute, so the daemon finds it regardless of working directory).
 func validateWorkloadFlags(workload, allowlistPath string) (string, error) {
-	if workload != "" && !verifier.ValidWorkloadName(workload) {
-		return "", fmt.Errorf("invalid --workload %q: want 1..%d bytes matching [A-Za-z0-9][A-Za-z0-9._-]*", workload, verifier.MaxWorkloadNameLen)
+	if workload != "" && !workloadname.Valid(workload) {
+		return "", fmt.Errorf("invalid --workload %q: want 1..%d bytes matching [A-Za-z0-9][A-Za-z0-9._-]*", workload, workloadname.MaxLen)
 	}
 	if allowlistPath == "" {
 		return "", nil
