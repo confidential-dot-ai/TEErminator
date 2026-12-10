@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -258,4 +260,76 @@ func compareAllowlistVersions(a, b string) (int, bool) {
 func isJSONContentType(ct string) bool {
 	mediaType, _, err := mime.ParseMediaType(ct)
 	return err == nil && strings.EqualFold(mediaType, "application/json")
+}
+
+// checkWorkloadPolicy enforces the remote's workload pins against the stamp
+// carried by the committed (chain-verified) mesh leaf, fail closed: with a pin
+// set, an absent, mismatched, or unresolvable stamp is an error. stamp is nil
+// when the leaf carries none (a malformed or duplicated one never reaches
+// here — armtls.MatchedWorkloadFromCert already failed). workload is the pinned
+// name, "" for none. With a pinned allowlist, raw read from source, its
+// components section must also hold set, the leaf's component set.
+func checkWorkloadPolicy(stamp *armtls.MatchedWorkload, set *ComponentSet, workload string, raw []byte, source string) error {
+	if stamp == nil {
+		return fmt.Errorf("workload policy: pin set but the mesh leaf carries no matched-workload stamp")
+	}
+	if workload != "" && stamp.Name != workload {
+		return fmt.Errorf("workload policy: mesh leaf is stamped for workload %q, pinned %q", stamp.Name, workload)
+	}
+	if raw != nil {
+		// Hash EXACTLY the bytes as read — canonical bytes only, never a
+		// reserialization. This is the same check `allowlist fetch` runs over
+		// the bytes the cluster serves, so both go through checkAllowlistBytes.
+		doc, err := checkAllowlistBytes(raw, stamp, time.Now())
+		if err != nil {
+			var mismatch *AllowlistDigestMismatch
+			if errors.As(err, &mismatch) {
+				return fmt.Errorf("workload policy: stamped allowlist digest does not match the pinned allowlist file %s (stamped %s, file %s)",
+					source, mismatch.stampedHex(), mismatch.servedHex())
+			}
+			return fmt.Errorf("workload policy: %w", err)
+		}
+		if err := doc.componentSetMismatch(set); err != nil {
+			return fmt.Errorf("workload policy: pinned allowlist file %s: %w", source, err)
+		}
+	}
+	return nil
+}
+
+// readPinnedAllowlist reads the pinned allowlist file EXACTLY as stored —
+// canonical bytes only, never a reserialization — since every digest in this
+// client is taken over those bytes.
+func readPinnedAllowlist(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read pinned allowlist: %w", err)
+	}
+	return raw, nil
+}
+
+// AllowlistSchema is the schema identifier a pinned canonical-allowlist
+// document must carry.
+const AllowlistSchema = "c8s.allowlist/v1"
+
+// PinnedAllowlist is the parsed view of a pinned canonical-allowlist document.
+// Parsing is only used to resolve workload names; the digest that matters is
+// SHA-256 over the exact file bytes, never over a reserialization.
+type PinnedAllowlist struct {
+	Schema    string                     `json:"schema"`
+	Workloads map[string]json.RawMessage `json:"workloads"`
+	// Components are the document's component sets, keyed by version.
+	Components map[string]documentComponentSet `json:"components,omitempty"`
+}
+
+// ParsePinnedAllowlist parses raw canonical-allowlist bytes and checks the
+// schema identifier.
+func ParsePinnedAllowlist(raw []byte) (*PinnedAllowlist, error) {
+	var doc PinnedAllowlist
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("pinned allowlist: parse: %w", err)
+	}
+	if doc.Schema != AllowlistSchema {
+		return nil, fmt.Errorf("pinned allowlist: schema %q is not %q", doc.Schema, AllowlistSchema)
+	}
+	return &doc, nil
 }
