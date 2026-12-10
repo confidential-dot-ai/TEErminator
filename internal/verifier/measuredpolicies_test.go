@@ -60,6 +60,17 @@ func TestEnforceMeasuredPoliciesGoldenVector(t *testing.T) {
 	}
 }
 
+func TestEnforceMeasuredPoliciesWithoutRTMR3(t *testing.T) {
+	v := &SessionVerdict{}
+	measured := []string{fmt.Sprintf("sha256:%064x", 1)}
+	if err := (platformPins{}).enforce(teetypes.PlatformSNP, &teetypes.VerificationResult{}, v, measured); err != nil {
+		t.Fatalf("enforce(snp, %v) = %v, want nil", measured, err)
+	}
+	if !v.Partial || len(v.NotProven) != 1 || !strings.Contains(v.NotProven[0], "has no RTMR[3]") {
+		t.Errorf("enforce(snp, %v): Partial = %t, NotProven = %q, want Partial with one entry naming the missing register", measured, v.Partial, v.NotProven)
+	}
+}
+
 func TestEnforceMeasuredPolicies(t *testing.T) {
 	seed, vec := loadMeasuredPoliciesVector(t)
 	d1, d2 := vec.Policies[0], vec.Policies[1]
@@ -86,7 +97,10 @@ func TestEnforceMeasuredPolicies(t *testing.T) {
 		{name: "non-canonical entry", pin: &seed, quoted: vec.RTMR3[0], measured: []string{strings.ToUpper(d1)}, wantErr: "not sha256:<64 lowercase hex>"},
 		{name: "entry without prefix", pin: &seed, quoted: seedHex, measured: []string{strings.TrimPrefix(d1, "sha256:")}, wantErr: "not sha256:<64 lowercase hex>"},
 		{name: "more than 256 entries", pin: &seed, quoted: seedHex, measured: tooMany, wantErr: "more than 256"},
-		{name: "no pin ignores the list", quoted: vec.RTMR3[1], measured: []string{"garbage"}},
+		{name: "no pin leaves a listed history unproven", quoted: vec.RTMR3[1], measured: []string{d1}},
+		{name: "no pin, malformed list", quoted: vec.RTMR3[1], measured: []string{"garbage"}, wantErr: "not sha256:<64 lowercase hex>"},
+		{name: "no pin, more than 256 entries", quoted: vec.RTMR3[1], measured: tooMany, wantErr: "more than 256"},
+		{name: "no pin, no list", quoted: vec.RTMR3[1]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := &SessionVerdict{}
@@ -103,12 +117,16 @@ func TestEnforceMeasuredPolicies(t *testing.T) {
 			if !slices.Equal(v.MeasuredPolicies, tc.want) {
 				t.Errorf("MeasuredPolicies = %v, want %v", v.MeasuredPolicies, tc.want)
 			}
-			wantWarn := ""
-			if tc.pin == nil && len(tc.measured) > 0 {
-				wantWarn = fmt.Sprintf("the evidence lists %d measured policies, but no RTMR[3] seed is pinned (operator_pubkey_path or expected_rtmr3), so they were not replayed or judged", len(tc.measured))
+			// A listed history nothing replayed is unproven, not verified.
+			wantPartial := tc.pin == nil && len(tc.measured) > 0
+			if v.Partial != wantPartial {
+				t.Errorf("Partial = %t, want %t (NotProven = %q)", v.Partial, wantPartial, v.NotProven)
 			}
-			if v.Warning != wantWarn {
-				t.Errorf("Warning = %q, want %q", v.Warning, wantWarn)
+			if wantPartial && (len(v.NotProven) != 1 || !strings.Contains(v.NotProven[0], "no RTMR[3] seed is pinned")) {
+				t.Errorf("NotProven = %q, want one entry naming the missing RTMR[3] seed", v.NotProven)
+			}
+			if v.Warning != "" {
+				t.Errorf("Warning = %q, want none", v.Warning)
 			}
 		})
 	}

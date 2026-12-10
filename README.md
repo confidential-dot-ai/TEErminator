@@ -173,8 +173,8 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
     list that replays from the seed reaches the quoted register, and reports that prefix,
     the node's policy history, in `status`. A malformed list, or one longer than 256
     entries, fails closed. Without a seed pin a listed history is not replayed, and the
-    verdict warns. See **Policy history** for how the history is judged. Because
-    MRTD alone is
+    verdict is `Partial`; a bundle that lists no history leaves the verdict as it is.
+    See **Policy history** for how the history is judged. Because MRTD alone is
     not an image identity, a *deployment-class* TDX verdict without `--image-manifest` is
     a configuration error; with a specific-cluster CA pin it passes but the verdict
     carries a prominent MRTD-only warning. On **AMD SEV-SNP** the launch digest already
