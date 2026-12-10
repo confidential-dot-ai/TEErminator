@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -265,6 +266,37 @@ func TestAttestReadsStampWithoutPins(t *testing.T) {
 		_, err := newLBAttester(t, ts, measuredRemote(), nil).Attest(context.Background())
 		if err == nil || !strings.Contains(err.Error(), "workload policy") {
 			t.Fatalf("want a damaged-stamp failure, got %v", err)
+		}
+	})
+
+	t.Run("stamp with a UTF8String name fails closed with no pin set", func(t *testing.T) {
+		digest := sha256.Sum256(defaultAllowlistRaw)
+		utf8Name, err := asn1.Marshal(struct {
+			FormatVersion    int
+			Name             string `asn1:"utf8"`
+			AllowlistVersion string `asn1:"ia5"`
+			AllowlistDigest  []byte
+		}{1, "api", "7", digest[:]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		nonCanonical := pkix.Extension{Id: stampExt(t, "api", "7", digest[:]).Id, Value: utf8Name}
+		f := newLBFixture(t, fixtureOpts{stampExts: []pkix.Extension{nonCanonical}})
+		ts := f.newServer(t, bundleSpec{})
+		_, err = newLBAttester(t, ts, measuredRemote(), nil).Attest(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "workload policy") || !strings.Contains(err.Error(), "not the exact v1 encoding") {
+			t.Fatalf("want a non-canonical stamp failure, got %v", err)
+		}
+	})
+
+	t.Run("stamp naming an invalid workload fails closed with no pin set", func(t *testing.T) {
+		digest := sha256.Sum256(defaultAllowlistRaw)
+		invalidName := stampExt(t, ".api", "7", digest[:])
+		f := newLBFixture(t, fixtureOpts{stampExts: []pkix.Extension{invalidName}})
+		ts := f.newServer(t, bundleSpec{})
+		_, err := newLBAttester(t, ts, measuredRemote(), nil).Attest(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "workload policy") || !strings.Contains(err.Error(), "not a valid workload entry name") {
+			t.Fatalf("want an invalid-name failure, got %v", err)
 		}
 	})
 }

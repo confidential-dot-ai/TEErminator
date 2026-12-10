@@ -70,6 +70,11 @@ func TestMatchedWorkloadRejectedBoundaries(t *testing.T) {
 		"empty name":           marshal(matchedWorkloadASN1{1, "", "7", goldenDigest()}),
 		"name bad grammar":     marshal(matchedWorkloadASN1{1, ".api", "7", goldenDigest()}),
 		"leading-zero version": marshal(matchedWorkloadASN1{1, "api", "07", goldenDigest()}),
+		"zero version":         marshal(matchedWorkloadASN1{1, "api", "0", goldenDigest()}),
+		"empty version":        marshal(matchedWorkloadASN1{1, "api", "", goldenDigest()}),
+		"21-digit version":     marshal(matchedWorkloadASN1{1, "api", strings.Repeat("1", 21), goldenDigest()}),
+		"name with newline":    marshal(matchedWorkloadASN1{1, "api\n", "7", goldenDigest()}),
+		"name with NUL byte":   marshal(matchedWorkloadASN1{1, "api\x00", "7", goldenDigest()}),
 		"31-byte digest":       marshal(matchedWorkloadASN1{1, "api", "7", goldenDigest()[:31]}),
 		"33-byte digest":       marshal(matchedWorkloadASN1{1, "api", "7", append(goldenDigest(), 0x11)}),
 		"non-minimal length":   nonMinimal,
@@ -86,6 +91,49 @@ func TestMatchedWorkloadRejectedBoundaries(t *testing.T) {
 	longest := marshal(matchedWorkloadASN1{1, strings.Repeat("a", 63), "7", goldenDigest()})
 	if _, err := unmarshalMatchedWorkload(longest); err != nil {
 		t.Fatalf("63-byte name rejected: %v", err)
+	}
+
+	// So is the 20-digit version boundary.
+	longestVersion := marshal(matchedWorkloadASN1{1, "api", strings.Repeat("1", 20), goldenDigest()})
+	if _, err := unmarshalMatchedWorkload(longestVersion); err != nil {
+		t.Fatalf("20-digit version rejected: %v", err)
+	}
+}
+
+func TestMatchedWorkloadRejectsNonCanonical(t *testing.T) {
+	marshal := func(v any) []byte {
+		der, err := asn1.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return der
+	}
+	for name, der := range map[string][]byte{
+		"UTF8String name": marshal(struct {
+			FormatVersion    int
+			Name             string `asn1:"utf8"`
+			AllowlistVersion string `asn1:"ia5"`
+			AllowlistDigest  []byte
+		}{1, "api", "7", goldenDigest()}),
+		"PrintableString version": marshal(struct {
+			FormatVersion    int
+			Name             string `asn1:"ia5"`
+			AllowlistVersion string `asn1:"printable"`
+			AllowlistDigest  []byte
+		}{1, "api", "7", goldenDigest()}),
+		"extra field": marshal(struct {
+			FormatVersion    int
+			Name             string `asn1:"ia5"`
+			AllowlistVersion string `asn1:"ia5"`
+			AllowlistDigest  []byte
+			Extra            int
+		}{1, "api", "7", goldenDigest(), 1}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if m, err := unmarshalMatchedWorkload(der); err == nil {
+				t.Fatalf("unmarshal accepted %x as %+v", der, m)
+			}
+		})
 	}
 }
 
@@ -137,6 +185,13 @@ func TestValidWorkloadName(t *testing.T) {
 		"-api":                  false,
 		"a b":                   false,
 		"a/b":                   false,
+		"_x":                    false,
+		"api\n":                 false,
+		"\napi":                 false,
+		"a\xffb":                false,
+		"\xff":                  false,
+		"café":                  false,
+		"a.":                    true,
 	} {
 		if got := ValidWorkloadName(name); got != want {
 			t.Errorf("ValidWorkloadName(%q) = %v, want %v", name, got, want)

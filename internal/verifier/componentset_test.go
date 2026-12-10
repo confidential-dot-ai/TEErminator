@@ -3,6 +3,7 @@ package verifier
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
@@ -135,6 +136,32 @@ func TestUnmarshalComponentSetRejects(t *testing.T) {
 	}
 }
 
+func TestComponentSetFromCert(t *testing.T) {
+	ext := componentSetExt(t, "0.43.0", bytes.Repeat([]byte{0x63}, 32))
+
+	t.Run("absent is nil, no error", func(t *testing.T) {
+		set, err := componentSetFromCert(&x509.Certificate{})
+		if err != nil || set != nil {
+			t.Fatalf("set = %v, err = %v", set, err)
+		}
+	})
+	t.Run("present parses", func(t *testing.T) {
+		set, err := componentSetFromCert(&x509.Certificate{Extensions: []pkix.Extension{ext}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set == nil || set.Version != "0.43.0" {
+			t.Fatalf("set = %+v", set)
+		}
+	})
+	t.Run("duplicate fails closed", func(t *testing.T) {
+		dup := &x509.Certificate{Extensions: []pkix.Extension{ext, ext}}
+		if _, err := componentSetFromCert(dup); err == nil || !strings.Contains(err.Error(), "more than one component-set extension") {
+			t.Fatalf("componentSetFromCert(duplicate) = %v, want the duplicate refused", err)
+		}
+	})
+}
+
 func TestComponentSetDigestMatchesC8s(t *testing.T) {
 	raw, vectors := loadComponentSetFixture(t)
 	var indented bytes.Buffer
@@ -255,6 +282,14 @@ func TestAttestLBComponentSet(t *testing.T) {
 	routerStamp := func(t *testing.T) pkix.Extension { return stampExt(t, "c8s-router", "7", sha256Of(raw)) }
 	digestPin := "0.43.0@" + vectors.Sets["0.43.0"].Digest
 	otherDigestPin := "0.43.0@" + vectors.Sets["0.42.1"].Digest
+	canonical := componentSetExt(t, current.Version, current.Digest).Value
+	printableVersion, err := asn1.Marshal(struct {
+		Version string `asn1:"printable"`
+		Digest  []byte
+	}{current.Version, current.Digest})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name      string
 		set       *ComponentSet // nil: the leaf carries none
@@ -273,6 +308,8 @@ func TestAttestLBComponentSet(t *testing.T) {
 		{name: "digest mismatch", set: current, pins: []string{otherDigestPin}, wantErr: "does not match the pinned " + otherDigestPin},
 		{name: "pin without the extension", pins: []string{"0.43.0"}, wantErr: "carries no component set"},
 		{name: "malformed fails unpinned", rawExt: []byte{0x30, 0x00}, wantErr: "component set"},
+		{name: "trailing byte fails unpinned", rawExt: append(bytes.Clone(canonical), 0x00), wantErr: "trailing bytes after component-set extension"},
+		{name: "PrintableString version fails unpinned", rawExt: printableVersion, wantErr: "not the canonical encoding"},
 		{name: "allowlist holds the set", set: current, allowlist: true, want: current.String()},
 		{name: "allowlist lacks the set", set: &ComponentSet{Version: "0.44.0", Digest: current.Digest}, allowlist: true, wantErr: "holds no set 0.44.0"},
 		{name: "allowlist set has another digest", set: &ComponentSet{Version: "0.43.0", Digest: fixtureSet(t, vectors, "0.42.1").Digest}, allowlist: true, wantErr: "has digest " + vectors.Sets["0.43.0"].Digest},
