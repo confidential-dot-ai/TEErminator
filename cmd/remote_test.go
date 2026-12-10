@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -301,6 +302,50 @@ func TestRemoteAddOperatorPkeyVerifiesRoutes(t *testing.T) {
 			}
 			if got := cfg.Remotes[0].RouteOperatorKeys; !slices.Equal(got, tc.want) {
 				t.Errorf("route_operator_keys = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRemoteAddWorkloadName checks that --workload is held to the
+// workload-name grammar at add time.
+func TestRemoteAddWorkloadName(t *testing.T) {
+	longest := strings.Repeat("a", 63)
+	for _, tc := range []struct {
+		name, workload string
+		refused        bool
+	}{
+		{"63 bytes", longest, false},
+		{"64 bytes", longest + "a", true},
+		{"leading dot", ".api", true},
+		{"trailing newline", "api\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// os.UserConfigDir reads a different variable on each OS.
+			dir := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", dir)
+			t.Setenv("HOME", dir)
+			t.Setenv("AppData", dir)
+			cmd := newRemoteAddCmd("teerm")
+			cmd.SetArgs([]string{"127.0.0.1:8080", "https://lb.example", "--mode", "attest-lb", "--measurements", strings.Repeat("ab", 48), "--workload", tc.workload})
+			cmd.SilenceUsage = true
+			err := cmd.Execute()
+			if tc.refused {
+				want := fmt.Sprintf("invalid --workload %q: want 1..63 bytes matching [A-Za-z0-9][A-Za-z0-9._-]*", tc.workload)
+				if err == nil || err.Error() != want {
+					t.Fatalf("remote add --workload %q = %v, want %s", tc.workload, err, want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("remote add --workload %q = %v, want it accepted", tc.workload, err)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Remotes[0].WorkloadName; got != tc.workload {
+				t.Errorf("stored workload name = %q, want %q", got, tc.workload)
 			}
 		})
 	}
