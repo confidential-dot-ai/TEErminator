@@ -230,6 +230,11 @@ func TestRemoteAddRefusesPinCombination(t *testing.T) {
 			pins:    []string{"--image-manifest", "manifest.json", "--expected-rtmr3", rtmr3, "--trust-operator"},
 			wantErr: "--trust-operator requires --trust-operator-key",
 		},
+		{
+			name:    "SNP TCB floor beside Trust Authority images",
+			pins:    []string{"--ta-images", "ta-images.json", "--operator-keys", "cluster.pub", "--min-tcb", "1,0,0,0"},
+			wantErr: "--min-tcb cannot be combined with --ta-images",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			configPath := useTempConfigDir(t)
