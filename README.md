@@ -36,6 +36,8 @@ $ ./teerminator remote add localhost:12345 https://example.com/v2/
 $ cat SECRETTOKEN | ./teerminator remote auth localhost:12345 -
 ```
 
+The proxy forwards only a request whose `Host` is an IP address or `localhost`, and answers any other with `403`. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name must use the IP address instead.
+
 Remotes are deleted with `remote rm`, by local address or by the index printed by `remote ls`:
 
 ```
