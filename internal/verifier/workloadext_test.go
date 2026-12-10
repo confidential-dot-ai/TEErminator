@@ -2,22 +2,34 @@ package verifier
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/hex"
 	"strings"
 	"testing"
+
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/workloadname"
 )
 
+// matchedWorkloadASN1 builds stamps the C8s encoder refuses.
+type matchedWorkloadASN1 struct {
+	FormatVersion    int
+	Name             string `asn1:"ia5"`
+	AllowlistVersion string `asn1:"ia5"`
+	AllowlistDigest  []byte
+}
+
 // goldenMatchedWorkloadDER is the one canonical encoding of
-// {v1, "api", "7", 0x11*32} — shared with c8s (pkg/ratls) and c8s-verify-js so
-// three parsers cannot drift.
+// {v1, "api", "7", 0x11*32} — shared with C8s (pkg/armtls) and c8s-verify-js
+// so the parsers cannot drift.
 const goldenMatchedWorkloadDER = "302d0201011603617069160137" +
 	"04201111111111111111111111111111111111111111111111111111111111111111"
 
 func goldenDigest() []byte {
-	return bytes.Repeat([]byte{0x11}, allowlistDigestSize)
+	return bytes.Repeat([]byte{0x11}, sha256.Size)
 }
 
 func TestMatchedWorkloadGoldenVector(t *testing.T) {
@@ -25,7 +37,7 @@ func TestMatchedWorkloadGoldenVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := unmarshalMatchedWorkload(der)
+	m, err := armtls.UnmarshalMatchedWorkload(der)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,13 +45,13 @@ func TestMatchedWorkloadGoldenVector(t *testing.T) {
 		t.Fatalf("golden vector parsed to %+v", m)
 	}
 
-	// The local encoder must reproduce the golden bytes exactly (re-marshal
+	// The C8s encoder must reproduce the golden bytes exactly (re-marshal
 	// equality is also what enforces minimal DER on parse).
-	reencoded, err := asn1.Marshal(matchedWorkloadASN1{1, "api", "7", goldenDigest()})
+	reencoded, err := armtls.MarshalMatchedWorkloadExtension(&armtls.MatchedWorkload{Name: "api", AllowlistVersion: "7", AllowlistDigest: goldenDigest()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := hex.EncodeToString(reencoded); got != goldenMatchedWorkloadDER {
+	if got := hex.EncodeToString(reencoded.Value); got != goldenMatchedWorkloadDER {
 		t.Fatalf("re-encoded DER = %s, want %s", got, goldenMatchedWorkloadDER)
 	}
 }
@@ -81,7 +93,7 @@ func TestMatchedWorkloadRejectedBoundaries(t *testing.T) {
 		"not a sequence":       {0x02, 0x01, 0x01},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := unmarshalMatchedWorkload(der); err == nil {
+			if _, err := armtls.UnmarshalMatchedWorkload(der); err == nil {
 				t.Fatal("unmarshal accepted a rejected boundary")
 			}
 		})
@@ -89,13 +101,13 @@ func TestMatchedWorkloadRejectedBoundaries(t *testing.T) {
 
 	// The 63-byte name boundary itself is legal.
 	longest := marshal(matchedWorkloadASN1{1, strings.Repeat("a", 63), "7", goldenDigest()})
-	if _, err := unmarshalMatchedWorkload(longest); err != nil {
+	if _, err := armtls.UnmarshalMatchedWorkload(longest); err != nil {
 		t.Fatalf("63-byte name rejected: %v", err)
 	}
 
 	// So is the 20-digit version boundary.
 	longestVersion := marshal(matchedWorkloadASN1{1, "api", strings.Repeat("1", 20), goldenDigest()})
-	if _, err := unmarshalMatchedWorkload(longestVersion); err != nil {
+	if _, err := armtls.UnmarshalMatchedWorkload(longestVersion); err != nil {
 		t.Fatalf("20-digit version rejected: %v", err)
 	}
 }
@@ -130,7 +142,7 @@ func TestMatchedWorkloadRejectsNonCanonical(t *testing.T) {
 		}{1, "api", "7", goldenDigest(), 1}),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if m, err := unmarshalMatchedWorkload(der); err == nil {
+			if m, err := armtls.UnmarshalMatchedWorkload(der); err == nil {
 				t.Fatalf("unmarshal accepted %x as %+v", der, m)
 			}
 		})
@@ -142,16 +154,16 @@ func TestMatchedWorkloadFromCert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ext := pkix.Extension{Id: oidMatchedWorkload, Value: golden}
+	ext := pkix.Extension{Id: armtls.OIDMatchedWorkload, Value: golden}
 
 	t.Run("absent is nil, no error", func(t *testing.T) {
-		m, err := matchedWorkloadFromCert(&x509.Certificate{})
+		m, err := armtls.MatchedWorkloadFromCert(&x509.Certificate{})
 		if err != nil || m != nil {
 			t.Fatalf("m = %v, err = %v", m, err)
 		}
 	})
 	t.Run("present parses", func(t *testing.T) {
-		m, err := matchedWorkloadFromCert(&x509.Certificate{Extensions: []pkix.Extension{ext}})
+		m, err := armtls.MatchedWorkloadFromCert(&x509.Certificate{Extensions: []pkix.Extension{ext}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,13 +173,13 @@ func TestMatchedWorkloadFromCert(t *testing.T) {
 	})
 	t.Run("duplicate fails closed", func(t *testing.T) {
 		dup := &x509.Certificate{Extensions: []pkix.Extension{ext, ext}}
-		if _, err := matchedWorkloadFromCert(dup); err == nil {
+		if _, err := armtls.MatchedWorkloadFromCert(dup); err == nil {
 			t.Fatal("duplicate extension accepted")
 		}
 	})
 	t.Run("malformed fails closed", func(t *testing.T) {
-		bad := pkix.Extension{Id: oidMatchedWorkload, Value: golden[:len(golden)-1]}
-		if _, err := matchedWorkloadFromCert(&x509.Certificate{Extensions: []pkix.Extension{bad}}); err == nil {
+		bad := pkix.Extension{Id: armtls.OIDMatchedWorkload, Value: golden[:len(golden)-1]}
+		if _, err := armtls.MatchedWorkloadFromCert(&x509.Certificate{Extensions: []pkix.Extension{bad}}); err == nil {
 			t.Fatal("malformed extension accepted")
 		}
 	})
@@ -193,8 +205,8 @@ func TestValidWorkloadName(t *testing.T) {
 		"café":                  false,
 		"a.":                    true,
 	} {
-		if got := ValidWorkloadName(name); got != want {
-			t.Errorf("ValidWorkloadName(%q) = %v, want %v", name, got, want)
+		if got := workloadname.Valid(name); got != want {
+			t.Errorf("workloadname.Valid(%q) = %v, want %v", name, got, want)
 		}
 	}
 }
