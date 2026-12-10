@@ -18,7 +18,7 @@ func TestLoadChecksComponentSets(t *testing.T) {
 		{"two-part version", "attest-lb", `["0.43"]`, "is not MAJOR.MINOR.PATCH"},
 		{"short digest", "attest-lb", `["0.43.0@sha256:abcd"]`, "is not sha256:<64 lowercase hex>"},
 		{"uppercase digest", "attest-lb", `["0.43.0@sha256:` + strings.ToUpper(digest) + `"]`, "is not sha256:<64 lowercase hex>"},
-		{"cds-cert mode", "cds-cert", `["0.43.0"]`, `component_set requires mode "attest-lb"`},
+		{"ta-cert mode", "ta-cert", `["0.43.0"]`, `component_set requires mode "attest-lb"`},
 		{"no mode", "", `["0.43.0"]`, `component_set requires mode "attest-lb"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
