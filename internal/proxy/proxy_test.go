@@ -30,6 +30,7 @@ import (
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
 // startTunnel is a test helper that creates a tunnel pointing at backend and
@@ -1063,7 +1064,7 @@ func (a *stampAttester) Attest(context.Context) (*verifier.SessionVerdict, error
 		LeafSHA256:   leafHashOf(a.cert),
 		LeafNotAfter: a.cert.NotAfter,
 		RouteDigest:  a.route,
-		Stamp:        &verifier.MatchedWorkload{AllowlistDigest: a.allowlist},
+		Stamp:        &armtls.MatchedWorkload{AllowlistDigest: a.allowlist},
 		Partial:      a.partial,
 		NotProven:    []string{"the route"},
 	}, nil

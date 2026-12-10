@@ -1,15 +1,13 @@
 package verifier
 
-// Component-set stamp, vendored from C8s pkg/armtls/componentset.go. The
-// Trust Authority places it in the CA-signed area of the mesh leaf, so, like
-// the matched-workload stamp, the mesh CA signature vouches for it and the
-// hardware evidence does not.
+// Component-set stamp. The Trust Authority places it in the CA-signed area of
+// the mesh leaf, so, like the matched-workload stamp, the mesh CA signature
+// vouches for it and the hardware evidence does not.
 
 import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
-	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,92 +17,25 @@ import (
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/setversion"
 )
 
-// oidComponentSet identifies the component-set extension:
-//
-//	1.3.6.1.4.1.66378.1.11 - component set extension
-var oidComponentSet = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 66378, 1, 11}
-
 // ComponentSet names the component set the mesh leaf's pod runs on: the
 // release whose component entries admitted its c8s containers.
-type ComponentSet struct {
-	Version string
-	// Digest is SHA-256 of the set's entries, exactly 32 bytes.
-	Digest []byte
-}
+type ComponentSet armtls.ComponentSet
 
 // String renders the set as "<version> sha256:<hex>".
 func (c *ComponentSet) String() string {
 	return c.Version + " sha256:" + hex.EncodeToString(c.Digest)
 }
 
-// componentSetASN1 is the DER encoding:
-//
-//	ComponentSet ::= SEQUENCE {
-//	    version UTF8String,        -- MAJOR.MINOR.PATCH
-//	    digest  OCTET STRING (32)  -- SHA-256 of the set's entries
-//	}
-type componentSetASN1 struct {
-	Version string `asn1:"utf8"`
-	Digest  []byte
-}
-
-func (c *ComponentSet) validate() error {
-	if err := setversion.Check(c.Version); err != nil {
-		return fmt.Errorf("component set %w", err)
-	}
-	if len(c.Digest) != sha256.Size {
-		return fmt.Errorf("component set digest must be %d bytes, got %d", sha256.Size, len(c.Digest))
-	}
-	return nil
-}
-
-// unmarshalComponentSet decodes an extension value, requiring the one
-// canonical encoding: no trailing bytes, byte-exact against re-encoding.
-func unmarshalComponentSet(der []byte) (*ComponentSet, error) {
-	var raw componentSetASN1
-	rest, err := asn1.Unmarshal(der, &raw)
-	if err != nil {
-		return nil, fmt.Errorf("unmarshal component set: %w", err)
-	}
-	if len(rest) > 0 {
-		return nil, fmt.Errorf("%d trailing bytes after component-set extension", len(rest))
-	}
-	reencoded, err := asn1.Marshal(raw)
-	if err != nil {
-		return nil, fmt.Errorf("re-encode component set: %w", err)
-	}
-	if !bytes.Equal(reencoded, der) {
-		return nil, fmt.Errorf("component-set extension is not the canonical encoding (%d bytes, canonical is %d)", len(der), len(reencoded))
-	}
-	set := &ComponentSet{Version: raw.Version, Digest: raw.Digest}
-	if err := set.validate(); err != nil {
-		return nil, err
-	}
-	return set, nil
-}
-
 // componentSetFromCert returns the certificate's component-set stamp, or nil
 // when it carries none. A malformed or duplicated extension is an error, never
 // absence. cert must already be chain-verified to the committed mesh CA.
 func componentSetFromCert(cert *x509.Certificate) (*ComponentSet, error) {
-	var found *ComponentSet
-	for _, ext := range cert.Extensions {
-		if !ext.Id.Equal(oidComponentSet) {
-			continue
-		}
-		if found != nil {
-			return nil, fmt.Errorf("certificate carries more than one component-set extension")
-		}
-		set, err := unmarshalComponentSet(ext.Value)
-		if err != nil {
-			return nil, err
-		}
-		found = set
-	}
-	return found, nil
+	set, err := armtls.ComponentSetFromCert(cert)
+	return (*ComponentSet)(set), err
 }
 
 // componentSetPin is one parsed component_set entry; digest is nil when the
