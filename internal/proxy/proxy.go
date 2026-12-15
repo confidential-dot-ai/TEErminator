@@ -15,10 +15,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
@@ -421,7 +423,8 @@ func (t *h3Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 // do performs the actual HTTP/3-then-fallback round trip without any attestation
 // handling. HTTP/3 is skipped for a body that cannot be replayed: a known
 // length up to maxReplayBody is buffered first, anything else goes straight to
-// the fallback.
+// the fallback. Once an HTTP/3 connection was obtained the upstream may have
+// processed the request, so only a request safe to repeat falls back then.
 func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error) {
 	t.mu.RLock()
 	skip := t.noH3[host]
@@ -437,13 +440,20 @@ func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error)
 	if !replayable {
 		return t.fallback.RoundTrip(req)
 	}
-	resp, err := t.h3.RoundTrip(req)
+	var connected atomic.Bool
+	trace := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	resp, err := t.h3.RoundTrip(req.WithContext(trace))
 	if err == nil {
 		return resp, nil
 	}
 	t.mu.Lock()
 	t.noH3[host] = true
 	t.mu.Unlock()
+	if connected.Load() && !idempotent(req) {
+		return nil, fmt.Errorf("HTTP/3 request failed after it may have been sent; not sending it again: %w", err)
+	}
 
 	if req.GetBody != nil {
 		body, err := req.GetBody()
@@ -454,6 +464,18 @@ func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error)
 		req.Body = body
 	}
 	return t.fallback.RoundTrip(req)
+}
+
+// idempotent reports whether req may be sent twice, by the rule net/http
+// applies before retrying a request on a new connection.
+func idempotent(req *http.Request) bool {
+	switch req.Method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace:
+		return true
+	}
+	_, ok := req.Header["Idempotency-Key"]
+	_, xok := req.Header["X-Idempotency-Key"]
+	return ok || xok
 }
 
 // withReplayableBody returns req with a body that GetBody can rebuild, and

@@ -6,14 +6,17 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/quic-go/quic-go/http3"
 )
 
 // startTLSEcho starts an HTTPS backend with no HTTP/3 listener that answers
@@ -151,6 +154,64 @@ func TestUnreplayableBodySkipsHTTP3(t *testing.T) {
 			}
 			if noH3Marked(tunnel, backend) {
 				t.Error("HTTP/3 was attempted with a body that cannot be sent again")
+			}
+		})
+	}
+}
+
+// TestHTTP3FailureAfterSendIsNotRepeated serves HTTP/3 on the backend's port
+// with a handler that takes each request and then resets the stream. A POST
+// may have been processed, so it must not reach the upstream a second time;
+// a GET falls back to TCP.
+func TestHTTP3FailureAfterSendIsNotRepeated(t *testing.T) {
+	tests := []struct {
+		method     string
+		wantStatus int
+		wantCount  int64
+	}{
+		{method: http.MethodPost, wantStatus: http.StatusBadGateway, wantCount: 1},
+		{method: http.MethodGet, wantStatus: http.StatusOK, wantCount: 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method, func(t *testing.T) {
+			var count atomic.Int64
+			backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count.Add(1)
+				_, _ = io.Copy(w, r.Body)
+			}))
+			backend.StartTLS()
+			t.Cleanup(backend.Close)
+
+			udp, err := net.ListenPacket("udp", backend.Listener.Addr().String())
+			if err != nil {
+				t.Fatalf("listening for HTTP/3: %v", err)
+			}
+			h3 := &http3.Server{
+				TLSConfig: http3.ConfigureTLSConfig(backend.TLS.Clone()),
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.Copy(io.Discard, r.Body)
+					count.Add(1)
+					panic(http.ErrAbortHandler)
+				}),
+			}
+			go func() { _ = h3.Serve(udp) }()
+			t.Cleanup(func() { _ = h3.Close(); _ = udp.Close() })
+
+			tunnel := startTLSTunnel(t, backend)
+			req, err := http.NewRequest(tt.method, "http://"+tunnel.Addr()+"/echo", strings.NewReader("payload"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tt.method, err)
+			}
+			_ = resp.Body.Close()
+			if resp.StatusCode != tt.wantStatus {
+				t.Errorf("%s status = %d, want %d", tt.method, resp.StatusCode, tt.wantStatus)
+			}
+			if got := count.Load(); got != tt.wantCount {
+				t.Errorf("upstream received the %s %d times, want %d", tt.method, got, tt.wantCount)
 			}
 		})
 	}
