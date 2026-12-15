@@ -13,7 +13,9 @@ func forPathsUnderTheBaseOnly(forward http.Handler) http.Handler {
 			http.Error(w, "TEErminator forwards only a request whose target is a path, such as /v1/models", http.StatusBadRequest)
 			return
 		}
-		if !staysUnderTheBase(r.URL.EscapedPath()) {
+		// EscapedPath re-encodes a path with a character such as '|', which turns "%2F" into "/", so the path as sent is checked too.
+		rawPath, _, _ := strings.Cut(r.RequestURI, "?")
+		if !staysUnderTheBase(rawPath) || !staysUnderTheBase(r.URL.EscapedPath()) {
 			http.Error(w, "TEErminator does not forward a path with a . or .. segment, an encoded slash or a backslash", http.StatusBadRequest)
 			return
 		}

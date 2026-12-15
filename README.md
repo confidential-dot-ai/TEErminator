@@ -71,7 +71,7 @@ To an address other than those three, a browser sends neither header on a plain 
 - When the proxy is reached under any other address, such as a LAN address or a container gateway, a browser's plain GET is forwarded.
 - A browser older than Chrome 76, Firefox 90 or Safari 16.4 sends neither header on a plain GET, so that GET is forwarded.
 
-The proxy forwards a request only under the remote's path, such as `/v2/` above. It answers `400`, without contacting the remote, to a request whose path has a `.` or `..` segment, raw or percent-encoded, an encoded slash (`%2F`) or a backslash. It also answers `400` to `CONNECT`, to `OPTIONS *` and to a request line that names a full URL, such as `GET http://other/x HTTP/1.1`. Any other path and query are forwarded as sent.
+The proxy forwards a request only under the remote's path, such as `/v2/` above. It answers `400`, without contacting the remote, to a request whose path has a `.` or `..` segment, raw or percent-encoded, an encoded slash (`%2F`) or a backslash. It also answers `400` to `CONNECT`, to `OPTIONS *` and to a request line that names a full URL, such as `GET http://other/x HTTP/1.1`. Other paths are forwarded unchanged, except that a character not valid in a URL path, such as `|`, is percent-encoded. A query with a `;` or an invalid `%` escape is re-encoded, and the parameters that cannot be parsed are dropped.
 
 Remotes are deleted with `remote rm`, by local address or by the index printed by `remote ls`:
 
