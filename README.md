@@ -81,7 +81,11 @@ $ ./teerminator remote rm <local-addr|index>
 
 For non-attested remotes served by a private CA (e.g. when testing with mkcert certificates), certificates added with `certs add` are appended to the system trust store and used as **upstream** TLS trust anchors. For `--mode attest-lb` remotes they play a different role: the mesh CA is derived from the hardware-committed attestation, so no CA file is needed to connect — a `certs add mesh-ca.pem` is an optional pin. Once a CA is added, it is enforced: the verdict is specific-cluster when the router's mesh CA is one of the added certificates, and `Failed` (`mesh_ca_not_pinned`) otherwise (see below).
 
-Stored certificates are keyed by their SHA-256 fingerprint, not their subject: any number of CAs sharing a common name can be trusted at once (every c8s cluster's mesh CA is `CN=c8s Mesh CA`), so several clusters verify as specific-cluster concurrently. The added certificates are one pool shared by every remote: an attest-lb remote passes when its router's mesh CA is any of them. Only adding the exact same certificate twice is rejected.
+Stored certificates are keyed by their SHA-256 fingerprint, not their subject: any number of CAs sharing a common name can be trusted at once (every c8s cluster's mesh CA is `CN=c8s Mesh CA`), so several clusters verify as specific-cluster concurrently. The added certificates are one pool shared by every remote: an attest-lb remote passes when its router's mesh CA is any of them. Only the exact same certificate (same fingerprint) counts as a duplicate.
+
+`certs add` stores each certificate in the file as its own entry, so a bundle of several CAs lists, trusts and pins exactly the certificates it prints, one fingerprint each. Certificates already stored are skipped, so re-adding a bundle with one new CA adds only that one; a file whose certificates are all stored already is refused. A file with a PEM block that is not a certificate, or a block with PEM headers, is refused.
+
+An entry stored by an earlier version that holds more than one certificate, or a block `certs add` now refuses, fails every tunnel at start, and `certs` flags it. Remove it with `certs rm` and add the file again, first dropping any refused block or PEM headers from it.
 
 When the upstream's certificate does not match the host you dial — for example a LoadBalancer reached by **raw IP** whose cert only carries an internal DNS SAN like `c8s-tls-lb.c8s-system.svc` — pass `--server-name` on `remote add` to validate the certificate against that name (like `curl --resolve <name>:<port>:<ip>`); the connection still dials the URL host:
 
@@ -524,6 +528,7 @@ pin, which is the bootstrap this command exists for.
 ```
 $ ./teerminator certs add <CA PEM File>
 Added certificate "c8s Mesh CA" (fingerprint 9f86d081884c7d65)
+Added certificate "c8s Mesh CA" (fingerprint 3e23e8160039594a)
 $ ./teerminator certs
 common name (9f86d081884c7d65):
     Fingerprint (SHA-256): <64 hex chars>
