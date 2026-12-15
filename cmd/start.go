@@ -50,6 +50,7 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 		out = os.Stdout
 	}
 
+	var allowNonLoopback bool
 	cmd := &cobra.Command{
 		Use:   "start",
 		Short: "Start the verifying proxy daemon",
@@ -68,10 +69,11 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 			defer stop()
 
 			d := &daemon{
-				reattest: reattest,
-				name:     name,
-				out:      out,
-				tunnels:  make(map[string]runningTunnel),
+				reattest:         reattest,
+				allowNonLoopback: allowNonLoopback,
+				name:             name,
+				out:              out,
+				tunnels:          make(map[string]runningTunnel),
 			}
 			notStarted := d.reconcile(ctx, cfg)
 			if d.servesNoRemote() {
@@ -93,6 +95,7 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&allowNonLoopback, "allow-non-loopback", false, "serve a remote whose local address is not on loopback. Every machine that can reach that address can then use the proxy")
 	return cmd
 }
 
@@ -118,10 +121,11 @@ func loadWithLocalKeys(out io.Writer, name string) (*config.Config, error) {
 
 // daemon owns the running tunnels and keeps them matching the config file.
 type daemon struct {
-	reattest time.Duration
-	name     string // invocation prefix for help text
-	out      io.Writer
-	tunnels  map[string]runningTunnel // keyed by the remote's local address
+	reattest         time.Duration
+	allowNonLoopback bool
+	name             string // invocation prefix for help text
+	out              io.Writer
+	tunnels          map[string]runningTunnel // keyed by the remote's local address
 }
 
 // runningTunnel pairs a tunnel with the policy snapshot it was started under,
@@ -234,7 +238,8 @@ func (d *daemon) reconcile(ctx context.Context, cfg *config.Config) error {
 			ReattestInterval: d.reattest,
 			// Operator-added CAs (`certs add`) become upstream trust anchors,
 			// so a backend served by a private CA (e.g. a c8s mesh CA) verifies.
-			ExtraCAs: cfg.Certs,
+			ExtraCAs:         cfg.Certs,
+			AllowNonLoopback: d.allowNonLoopback,
 		})
 		if err != nil {
 			notStarted = append(notStarted, fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.Remote, err))

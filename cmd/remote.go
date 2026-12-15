@@ -228,6 +228,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		allowPartial  bool
 		allowHosts    []string
 		allowOrigins  []string
+		allowNonLoop  bool
 	)
 
 	cmd := &cobra.Command{
@@ -348,6 +349,9 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := proxy.ValidateListenAddress(localAddr, allowNonLoop); err != nil {
+				return err
+			}
 			if err := proxy.ValidateAllowedHosts(allowHosts); err != nil {
 				return fmt.Errorf("--allow-host: %w", err)
 			}
@@ -447,6 +451,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.BoolVar(&allowPartial, "allow-partial", false, "forward even when the verdict is Partial (a passing attestation that leaves a property, such as the route or the policy history, unproven). Without it the proxy refuses to forward on a Partial verdict and `status` exits non-zero. Requires --mode attest-lb")
 	f.StringSliceVar(&allowHosts, "allow-host", nil, "DNS names a client may address the local proxy by, besides an IP address and localhost, such as host.docker.internal (repeatable / comma-separated). A request addressed to any other name gets 403. Whoever answers the lookup of an allowed name can point a browser at the proxy under it, so prefer an IP address where the client can use one")
 	f.StringSliceVar(&allowOrigins, "allow-origin", nil, "origins whose pages may call the local proxy from a browser and use the stored token, each written as the browser sends it, such as http://localhost:3000 (repeatable / comma-separated). A plain http origin is accepted only for localhost or a loopback address. A request from any other page gets 403")
+	f.BoolVar(&allowNonLoop, "allow-non-loopback", false, "accept a local address that is not on loopback, such as 0.0.0.0:8080. Every machine that can reach it can then use the proxy, and `start` serves it only with --allow-non-loopback too")
 	return cmd
 }
 

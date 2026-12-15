@@ -55,6 +55,9 @@ type Options struct {
 	// lets TEErminator front a backend served by a private CA (e.g. a c8s mesh
 	// CA) instead of a publicly-trusted one.
 	ExtraCAs []config.Cert
+	// AllowNonLoopback lets the tunnel listen on an address that is not on
+	// loopback; see ValidateListenAddress.
+	AllowNonLoopback bool
 }
 
 // Tunnel is a running HTTP reverse proxy that forwards requests to a remote host.
@@ -126,6 +129,9 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 		localAddr = parsed.Host
 	}
 
+	if err := ValidateListenAddress(localAddr, opts.AllowNonLoopback); err != nil {
+		return nil, err
+	}
 	if opts.Remote.Token != "" && opts.Remote.LocalKey == "" {
 		return nil, errors.New("the remote stores a token and no local key: `remote local-key` generates one")
 	}

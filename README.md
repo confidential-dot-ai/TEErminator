@@ -53,7 +53,9 @@ $ ./teerminator remote rotate-local-key localhost:12345
 
 A remote without a stored token is unchanged: the client's own credential goes to the remote.
 
-**Upgrade note:** a client of a remote that stores a token must now send its local key. On its first run, `start` generates a local key for each such remote and saves it; print it with `remote local-key`. An older version cannot read a config that holds a local key.
+The proxy listens only on a loopback address, such as `127.0.0.1`, `[::1]` or `localhost`. To listen on another address, such as `0.0.0.0` for a container, pass `--allow-non-loopback` both to `remote add` and to `start`. Every machine that can reach that address can then reach the proxy, so store a token to make it ask for the local key.
+
+**Upgrade note:** a client of a remote that stores a token must now send its local key. On its first run, `start` generates a local key for each such remote and saves it; print it with `remote local-key`. A remote on an address that is not loopback no longer starts without `start --allow-non-loopback`. An older version cannot read a config that holds a local key.
 
 The proxy forwards only a request whose `Host` is an IP address or `localhost`. It answers any other with `403`, and that includes `localhost.` with a trailing dot. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name should use the IP address instead.
 
@@ -65,7 +67,7 @@ $ ./teerminator remote add localhost:12345 https://example.com/v2/ --allow-host 
 
 The proxy then also forwards a request addressed to that name (matched case-insensitively; a trailing dot is refused in both `--allow-host` and `Host`). That brings back, for this one name, the risk the rule above removes. Unless the hosts file fixes the name on each machine whose browser can reach the proxy, whoever answers the name's lookup can serve a page under the name, then point the name at the proxy, and read the reply to each GET that page sends. On most networks that is the DNS server, and for a single-label or `.local` name it can be any device nearby. An IP address has no lookup, so prefer it wherever the client can use one.
 
-A container reaches the proxy only when the proxy listens on an address the container can reach. The proxy then forwards for every machine that can reach that address; for a remote with a stored token, only for one that sends the local key.
+A container reaches the proxy only when the proxy listens on an address the container can reach, which needs `--allow-non-loopback`. The proxy then forwards for every machine that can reach that address; for a remote with a stored token, only for one that sends the local key.
 
 The proxy also answers `403` to a request that carries `Sec-Fetch-Site` or `Origin`. A browser adds `Sec-Fetch-Site` to each request it sends over plain HTTP to `localhost`, a `127.x.x.x` address or `[::1]`, and `Origin` to each POST and WebSocket handshake. A page cannot change or remove either header. Without that rule, a web page in your browser could call the proxy at `127.0.0.1` and use the stored token. So a request from a current browser to one of those addresses gets `403`, whether it comes from the address bar, a page on any site, a `file://` page or a desktop app's page, unless you allow the page's origin as described below.
 
@@ -574,6 +576,8 @@ its port is taken, is reported on stderr and skipped, and the daemon tries it ag
 each time it reloads the config. `start` exits with an error only when no remote starts
 initially; a later reload that leaves no running remote keeps the daemon running with
 zero listeners until a reload adds or fixes one.
+
+A remote whose local address is not on loopback starts only with `start --allow-non-loopback`.
 
 ### Live config reload
 
