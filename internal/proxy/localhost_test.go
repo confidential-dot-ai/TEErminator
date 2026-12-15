@@ -18,7 +18,9 @@ func TestIsIPAddressOrLocalhost(t *testing.T) {
 		"[::1]":                           true,
 		"192.168.1.20:8080":               true,
 		"localhost:8080":                  true,
-		"LOCALHOST.:8080":                 true,
+		"LOCALHOST:8080":                  true,
+		"localhost.:8080":                 false,
+		"127.0.0.1.:8080":                 false,
 		"attacker.example:8080":           false,
 		"attacker.example":                false,
 		"localhost.attacker.example:8080": false,
@@ -80,11 +82,13 @@ func TestARequestForAnotherHostIsNotForwarded(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	if status := statusFor("attacker.example:" + port); status != http.StatusForbidden {
-		t.Errorf("a request for attacker.example = %d, want %d", status, http.StatusForbidden)
+	for _, name := range []string{"attacker.example", "localhost."} {
+		if status := statusFor(name + ":" + port); status != http.StatusForbidden {
+			t.Errorf("a request for %s = %d, want %d", name, status, http.StatusForbidden)
+		}
 	}
 	if got := received.soFar(); len(got) != 0 {
-		t.Fatalf("the remote received requests for attacker.example with Authorization %q, want no request", got)
+		t.Fatalf("the remote received requests for another name with Authorization %q, want no request", got)
 	}
 
 	if status := statusFor("localhost:" + port); status != http.StatusOK {
