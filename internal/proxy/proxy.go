@@ -118,6 +118,7 @@ func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
 // When opts.Remote stores a token, a caller must present the remote's local
 // key, and the tunnel sends the token in its place.
 func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Options) (*Tunnel, error) {
+	remoteName := localAddr
 	target, err := url.Parse(remoteURL)
 	if err != nil {
 		return nil, fmt.Errorf("parsing remote URL: %w", err)
@@ -165,7 +166,7 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	watchCtx, watchCancel := context.WithCancel(ctx)
 
 	server := &http.Server{
-		Handler: forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, forCallersWithTheLocalKey(opts.Remote.Token, opts.Remote.LocalKey, rp))),
+		Handler: logged(remoteName, opts.Remote.LocalKey, forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, forCallersWithTheLocalKey(opts.Remote.Token, opts.Remote.LocalKey, rp)))),
 	}
 
 	ln, err := net.Listen("tcp", localAddr)

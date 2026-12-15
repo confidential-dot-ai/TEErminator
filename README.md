@@ -53,6 +53,8 @@ $ ./teerminator remote rotate-local-key localhost:12345
 
 A remote without a stored token is unchanged: the client's own credential goes to the remote.
 
+The proxy logs one line per request: the remote's local address, the method, the path without its query, the status, and the caller. The caller is a short fingerprint of the local key the request presented, or `none`. The line holds no header value, body or token.
+
 The proxy listens only on a loopback address, such as `127.0.0.1`, `[::1]` or `localhost`. To listen on another address, such as `0.0.0.0` for a container, pass `--allow-non-loopback` both to `remote add` and to `start`. Every machine that can reach that address can then reach the proxy, so store a token to make it ask for the local key.
 
 **Upgrade note:** a client of a remote that stores a token must now send its local key. On its first run, `start` generates a local key for each such remote and saves it; print it with `remote local-key`. A remote on an address that is not loopback no longer starts without `start --allow-non-loopback`. An older version cannot read a config that holds a local key.
