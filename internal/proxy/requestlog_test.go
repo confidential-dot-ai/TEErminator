@@ -3,18 +3,45 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
-func TestEachRequestIsLoggedWithoutSecrets(t *testing.T) {
-	var logs bytes.Buffer
+// logsOfThisTest sends the default logger to a buffer until the test ends.
+func logsOfThisTest(t *testing.T) *lockedBuffer {
+	t.Helper()
+	logs := &lockedBuffer{}
 	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
+	return logs
+}
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func TestEachRequestIsLoggedWithoutSecrets(t *testing.T) {
+	logs := logsOfThisTest(t)
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
 	tunnel := startTunnel(t, context.Background(), backend.URL, "stored-token")
@@ -40,5 +67,31 @@ func TestEachRequestIsLoggedWithoutSecrets(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("log %q contains %q", logs.String(), secret)
 		}
+	}
+}
+
+func TestARequestWhoseReplyIsCutIsLogged(t *testing.T) {
+	logs := logsOfThisTest(t)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = w.Write([]byte("cut short"))
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}))
+	defer backend.Close()
+	tunnel := startTunnel(t, context.Background(), backend.URL, "")
+
+	if resp, err := http.Get("http://" + tunnel.Addr() + "/v1/models"); err == nil {
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(logs.String(), "msg=request") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := strings.Count(logs.String(), "msg=request "); got != 1 {
+		t.Errorf("log %q holds %d request lines for a reply cut short, want 1", logs.String(), got)
 	}
 }

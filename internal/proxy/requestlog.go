@@ -17,8 +17,11 @@ func logged(remoteName, localKey string, next http.Handler) http.Handler {
 			caller = fingerprintOf(localKey)
 		}
 		recorder := &statusRecorder{ResponseWriter: w}
+		// Deferred, so a reply the proxy aborts with a panic is logged too.
+		defer func() {
+			slog.Info("request", "remote", remoteName, "method", r.Method, "path", r.URL.Path, "status", recorder.statusSent(), "caller", caller)
+		}()
 		next.ServeHTTP(recorder, r)
-		slog.Info("request", "remote", remoteName, "method", r.Method, "path", r.URL.Path, "status", recorder.statusSent(), "caller", caller)
 	})
 }
 
