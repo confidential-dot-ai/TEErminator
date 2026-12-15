@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"net"
 	"sync"
 )
@@ -48,4 +49,14 @@ func (c *upgradedConn) Close() error {
 	delete(c.set.conns, c.Conn)
 	c.set.mu.Unlock()
 	return c.Conn.Close()
+}
+
+// CloseWrite passes on a half-close, which httputil.ReverseProxy looks for to
+// keep the other direction open after the remote finishes.
+func (c *upgradedConn) CloseWrite() error {
+	conn, ok := c.Conn.(interface{ CloseWrite() error })
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return conn.CloseWrite()
 }

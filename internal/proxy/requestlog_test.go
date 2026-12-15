@@ -152,6 +152,54 @@ func TestAProtocolSwitchIsLoggedAndClosedWhenTheTunnelStops(t *testing.T) {
 	}
 }
 
+func TestAProtocolSwitchPassesOnAHalfClose(t *testing.T) {
+	logsOfThisTest(t)
+	received := make(chan string, 1)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, buffered, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: echo\r\n\r\nbye")
+		_ = conn.(*net.TCPConn).CloseWrite()
+		rest, _ := io.ReadAll(buffered)
+		received <- string(rest)
+	}))
+	defer backend.Close()
+	tunnel := startTunnel(t, context.Background(), backend.URL, "stored-token")
+
+	conn, err := net.Dial("tcp", tunnel.Addr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(conn, "GET /v1/realtime HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: echo\r\nAuthorization: Bearer "+testLocalKey+"\r\n\r\n")
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("upgrade status = %d, want %d", resp.StatusCode, http.StatusSwitchingProtocols)
+	}
+	if got, err := io.ReadAll(reader); err != nil || string(got) != "bye" {
+		t.Fatalf("read until the remote half-closed = %q, %v, want %q", got, err, "bye")
+	}
+	_, _ = io.WriteString(conn, "late")
+	_ = conn.(*net.TCPConn).CloseWrite()
+	select {
+	case got := <-received:
+		if got != "late" {
+			t.Errorf("remote received %q after its half-close, want %q", got, "late")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("remote received nothing after its half-close")
+	}
+}
+
 func TestAStreamedReplyIsFlushedThroughTheLog(t *testing.T) {
 	logsOfThisTest(t)
 	firstRead := make(chan struct{})
