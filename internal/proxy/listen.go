@@ -24,6 +24,14 @@ func hostPortOf(localAddr string) string {
 	return localAddr
 }
 
+// refuseNonLoopbackListener checks the address ln is bound to, since a name such as localhost can resolve to an address that is not on loopback.
+func refuseNonLoopbackListener(ln net.Listener, allowNonLoopback bool) error {
+	if address, ok := ln.Addr().(*net.TCPAddr); allowNonLoopback || ok && address.IP.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("the proxy is bound to %s, which is not a loopback address: pass --allow-non-loopback to listen there", ln.Addr())
+}
+
 func isLoopbackListenAddress(hostPort string) bool {
 	host, _, err := net.SplitHostPort(hostPort)
 	if err != nil {

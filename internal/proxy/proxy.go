@@ -175,6 +175,10 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 		watchCancel()
 		return nil, err
 	}
+	if err := refuseNonLoopbackListener(ln, opts.AllowNonLoopback); err != nil {
+		watchCancel()
+		return nil, errors.Join(err, ln.Close())
+	}
 
 	t := &Tunnel{
 		addr:      ln.Addr().String(),

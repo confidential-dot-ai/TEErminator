@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,4 +45,20 @@ func TestATunnelListensBeyondLoopbackOnlyWhenAllowed(t *testing.T) {
 		t.Fatalf("StartWithOptions on 0.0.0.0 with AllowNonLoopback = %v, want it started", err)
 	}
 	_ = tunnel.Stop()
+}
+
+func TestRefuseNonLoopbackListener(t *testing.T) {
+	for address, wantRefused := range map[string]bool{"127.0.0.1:0": false, "0.0.0.0:0": true} {
+		ln, err := net.Listen("tcp", address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := refuseNonLoopbackListener(ln, false) != nil; refused != wantRefused {
+			t.Errorf("refuseNonLoopbackListener(a listener on %s, false) refused = %v, want %v", ln.Addr(), refused, wantRefused)
+		}
+		if err := refuseNonLoopbackListener(ln, true); err != nil {
+			t.Errorf("refuseNonLoopbackListener(a listener on %s, true) = %v, want nil", ln.Addr(), err)
+		}
+		_ = ln.Close()
+	}
 }
