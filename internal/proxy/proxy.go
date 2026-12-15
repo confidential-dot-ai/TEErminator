@@ -423,8 +423,9 @@ func (t *h3Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 // do performs the actual HTTP/3-then-fallback round trip without any attestation
 // handling. HTTP/3 is skipped for a body that cannot be replayed: a known
 // length up to maxReplayBody is buffered first, anything else goes straight to
-// the fallback. Once an HTTP/3 connection was obtained the upstream may have
-// processed the request, so only a request safe to repeat falls back then.
+// the fallback. Once the request headers were written over HTTP/3 the upstream
+// may have processed the request, so only a request safe to repeat falls back
+// then.
 func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error) {
 	t.mu.RLock()
 	skip := t.noH3[host]
@@ -440,9 +441,12 @@ func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error)
 	if !replayable {
 		return t.fallback.RoundTrip(req)
 	}
-	var connected atomic.Bool
+	// quic-go retries only an attempt the upstream did not process, so each
+	// attempt starts unsent.
+	var sent atomic.Bool
 	trace := httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		GetConn:      func(string) { sent.Store(false) },
+		WroteHeaders: func() { sent.Store(true) },
 	})
 	resp, err := t.h3.RoundTrip(req.WithContext(trace))
 	if err == nil {
@@ -451,7 +455,7 @@ func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error)
 	t.mu.Lock()
 	t.noH3[host] = true
 	t.mu.Unlock()
-	if connected.Load() && !idempotent(req) {
+	if sent.Load() && !idempotent(req) {
 		return nil, fmt.Errorf("HTTP/3 request failed after it may have been sent; not sending it again: %w", err)
 	}
 

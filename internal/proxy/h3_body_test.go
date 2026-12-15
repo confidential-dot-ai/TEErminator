@@ -159,21 +159,69 @@ func TestUnreplayableBodySkipsHTTP3(t *testing.T) {
 	}
 }
 
+func TestWithReplayableBody(t *testing.T) {
+	tests := []struct {
+		name           string
+		body           []byte
+		contentLength  int64
+		wantReplayable bool
+		wantErr        bool
+	}{
+		{name: "at the replay limit", body: bytes.Repeat([]byte("a"), maxReplayBody), contentLength: maxReplayBody, wantReplayable: true},
+		{name: "over the replay limit", body: bytes.Repeat([]byte("a"), maxReplayBody+1), contentLength: maxReplayBody + 1},
+		{name: "unknown length", body: []byte("abc"), contentLength: -1},
+		{name: "shorter than its length", body: []byte("abc"), contentLength: 4, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "https://upstream/", io.NopCloser(bytes.NewReader(tt.body)))
+			req.ContentLength = tt.contentLength
+			got, replayable, err := withReplayableBody(req)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("withReplayableBody() error = %v, want error %t", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if replayable != tt.wantReplayable {
+				t.Fatalf("withReplayableBody() replayable = %t, want %t", replayable, tt.wantReplayable)
+			}
+			if !replayable {
+				return
+			}
+			for range 2 {
+				body, err := got.GetBody()
+				if err != nil {
+					t.Fatalf("GetBody() error = %v", err)
+				}
+				b, _ := io.ReadAll(body)
+				if !bytes.Equal(b, tt.body) {
+					t.Errorf("GetBody() returned %d bytes, want %d", len(b), len(tt.body))
+				}
+			}
+		})
+	}
+}
+
 // TestHTTP3FailureAfterSendIsNotRepeated serves HTTP/3 on the backend's port
 // with a handler that takes each request and then resets the stream. A POST
 // may have been processed, so it must not reach the upstream a second time;
 // a GET falls back to TCP.
 func TestHTTP3FailureAfterSendIsNotRepeated(t *testing.T) {
 	tests := []struct {
+		name       string
 		method     string
+		header     string
 		wantStatus int
 		wantCount  int64
 	}{
-		{method: http.MethodPost, wantStatus: http.StatusBadGateway, wantCount: 1},
-		{method: http.MethodGet, wantStatus: http.StatusOK, wantCount: 2},
+		{name: "POST", method: http.MethodPost, wantStatus: http.StatusBadGateway, wantCount: 1},
+		{name: "GET", method: http.MethodGet, wantStatus: http.StatusOK, wantCount: 2},
+		{name: "POST with Idempotency-Key", method: http.MethodPost, header: "Idempotency-Key", wantStatus: http.StatusOK, wantCount: 2},
+		{name: "POST with X-Idempotency-Key", method: http.MethodPost, header: "X-Idempotency-Key", wantStatus: http.StatusOK, wantCount: 2},
 	}
 	for _, tt := range tests {
-		t.Run(tt.method, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			var count atomic.Int64
 			backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count.Add(1)
@@ -202,6 +250,9 @@ func TestHTTP3FailureAfterSendIsNotRepeated(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if tt.header != "" {
+				req.Header.Set(tt.header, "key-1")
+			}
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
 				t.Fatalf("%s: %v", tt.method, err)
@@ -214,5 +265,46 @@ func TestHTTP3FailureAfterSendIsNotRepeated(t *testing.T) {
 				t.Errorf("upstream received the %s %d times, want %d", tt.method, got, tt.wantCount)
 			}
 		})
+	}
+}
+
+// TestPOSTAfterHTTP3GoesAwayFallsBack serves one request over HTTP/3, then
+// shuts the HTTP/3 listener. The next POST finds the cached QUIC connection
+// unusable and cannot dial a new one, so it was never sent and must fall back.
+func TestPOSTAfterHTTP3GoesAwayFallsBack(t *testing.T) {
+	var tcpCount atomic.Int64
+	backend := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tcpCount.Add(1)
+		_, _ = io.Copy(w, r.Body)
+	}))
+	backend.StartTLS()
+	t.Cleanup(backend.Close)
+
+	udp, err := net.ListenPacket("udp", backend.Listener.Addr().String())
+	if err != nil {
+		t.Fatalf("listening for HTTP/3: %v", err)
+	}
+	h3 := &http3.Server{
+		TLSConfig: http3.ConfigureTLSConfig(backend.TLS.Clone()),
+		Handler:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = io.Copy(w, r.Body) }),
+	}
+	go func() { _ = h3.Serve(udp) }()
+
+	tunnel := startTLSTunnel(t, backend)
+	if got, err := postEcho(tunnel, strings.NewReader("over-h3")); err != nil || got != "over-h3" {
+		t.Fatalf("POST over HTTP/3 = %q, %v; want %q", got, err, "over-h3")
+	}
+	if n := tcpCount.Load(); n != 0 {
+		t.Fatalf("first POST reached the TCP backend %d times, want it served over HTTP/3", n)
+	}
+	_ = h3.Close()
+	_ = udp.Close()
+
+	got, err := postEcho(tunnel, strings.NewReader("over-tcp"))
+	if err != nil {
+		t.Fatalf("POST after HTTP/3 went away: %v", err)
+	}
+	if got != "over-tcp" {
+		t.Errorf("POST after HTTP/3 went away = %q, want %q", got, "over-tcp")
 	}
 }
