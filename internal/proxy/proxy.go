@@ -154,6 +154,7 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = target.Host
+			setStoredToken(r)
 		},
 		Transport:    transport,
 		ErrorHandler: proxyErrorHandler,

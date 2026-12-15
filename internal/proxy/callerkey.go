@@ -1,8 +1,10 @@
 package proxy
 
 import (
+	"context"
 	"crypto/subtle"
 	"net/http"
+	"net/http/httputil"
 	"strings"
 )
 
@@ -22,15 +24,25 @@ func forCallersWithTheLocalKey(token, localKey string, forward http.Handler) htt
 			http.Error(w, "TEErminator forwards a request for this remote only with its local key, sent as Authorization: Bearer <key> or x-api-key: <key>", http.StatusUnauthorized)
 			return
 		}
-		r = r.Clone(r.Context())
+		ctx := r.Context()
+		if presentsTheKey {
+			ctx = context.WithValue(ctx, storedTokenKey{}, token)
+		}
+		r = r.Clone(ctx)
 		for _, header := range callerCredentialHeaders {
 			r.Header.Del(header)
 		}
-		if presentsTheKey {
-			r.Header.Set("Authorization", "Bearer "+token)
-		}
 		forward.ServeHTTP(w, r)
 	})
+}
+
+type storedTokenKey struct{}
+
+// setStoredToken runs in Rewrite, after ReverseProxy has dropped the headers that Connection names, so a caller cannot have the token dropped.
+func setStoredToken(r *httputil.ProxyRequest) {
+	if token, ok := r.In.Context().Value(storedTokenKey{}).(string); ok {
+		r.Out.Header.Set("Authorization", "Bearer "+token)
+	}
 }
 
 func presentsLocalKey(r *http.Request, localKey string) bool {

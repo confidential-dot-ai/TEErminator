@@ -89,14 +89,15 @@ func TestTheLocalKeyIsReplacedWithTheStoredToken(t *testing.T) {
 		"x-api-key and other credentials": {
 			"X-Api-Key": {testLocalKey}, "Authorization": {"Bearer caller-token"}, "Cookie": {"session=caller"}, "X-Goog-Api-Key": {"caller-key"},
 		},
+		"x-api-key, with Connection naming Authorization": {"X-Api-Key": {testLocalKey}, "Connection": {"Authorization"}},
 	} {
 		if status := send(t, tunnel, headers); status != http.StatusOK {
 			t.Errorf("a request with the local key in %s = %d, want %d", name, status, http.StatusOK)
 		}
 	}
 	got := received.soFar()
-	if len(got) != 4 {
-		t.Fatalf("the remote received %d requests, want 4", len(got))
+	if len(got) != 5 {
+		t.Fatalf("the remote received %d requests, want 5", len(got))
 	}
 	for _, headers := range got {
 		if want := (http.Header{"Authorization": {"Bearer stored-token"}}); !equalHeaders(headers, want) {
