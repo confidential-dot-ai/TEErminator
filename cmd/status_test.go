@@ -49,3 +49,32 @@ func TestStatusExitCode(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusKeepsALocalKeyRotatedWhileItChecks(t *testing.T) {
+	useTempConfigDir(t)
+	rotated := strings.Repeat("ab", 32)
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		cfg, err := config.Load()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		cfg.Remotes[0].LocalKey = rotated
+		if err := cfg.Save(); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer backend.Close()
+	if err := (&config.Config{Remotes: []config.Remote{{Local: "127.0.0.1:8080", Remote: backend.URL, Token: "stored-token", LocalKey: "old-key"}}}).Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := newStatusCmd()
+	cmd.SetArgs([]string{"--timeout", "5s"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedRemote(t); got.LocalKey != rotated || got.Status != config.StatusUntrusted {
+		t.Errorf("after status, the remote has local key %q and status %s, want the rotated key and %s", got.LocalKey, got.Status, config.StatusUntrusted)
+	}
+}

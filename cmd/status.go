@@ -80,7 +80,7 @@ forward to it).`,
 				fmt.Printf("%s: %s\n", r.Local, results[i].Detail)
 			}
 
-			if err := cfg.Save(); err != nil {
+			if err := saveStatuses(cfg.Remotes, results); err != nil {
 				return fmt.Errorf("saving checked statuses: %w", err)
 			}
 
@@ -103,4 +103,19 @@ forward to it).`,
 
 	cmd.Flags().DurationVar(&timeout, "timeout", 10*time.Second, "overall timeout for the checks (they run concurrently)")
 	return cmd
+}
+
+// saveStatuses writes the checked statuses into the config as it is now, so a
+// change saved while the checks ran, such as a rotated local key, is kept.
+func saveStatuses(checked []config.Remote, results []proxy.CheckResult) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	for i, r := range checked {
+		if current := cfg.FindByLocal(r.Local); current != nil {
+			current.Status = results[i].Status
+		}
+	}
+	return cfg.Save()
 }
