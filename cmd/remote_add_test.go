@@ -134,7 +134,8 @@ func TestRemoteAddStoresRemote(t *testing.T) {
 				"--route-operator-key", "route.pub", "--routes-floor", "7:" + sha256Hex("ef"),
 				"--workload", "c8s-router", "--allowlist", "allowlist.json", "--component-set", "0.43.0",
 				"--init-data", sha256Hex("cd"), "--sandbox-id", "sandbox-1", "--tdx-tcb-status", "UpToDate,SWHardeningNeeded",
-				"--discovery-url", "https://ta.example", "--server-name", "lb.internal", "--allow-partial"},
+				"--discovery-url", "https://ta.example", "--server-name", "lb.internal", "--allow-partial",
+				"--allow-host", "host.docker.internal", "--allow-origin", "http://localhost:3000"},
 			want: config.Remote{
 				Local: "127.0.0.1:8081", Remote: "https://api.example.com/", Auth: config.AuthNone, Status: config.StatusUnknown,
 				Mode:              config.AttestEndpoint,
@@ -144,6 +145,7 @@ func TestRemoteAddStoresRemote(t *testing.T) {
 				WorkloadName: "c8s-router", AllowlistPath: files.abs("allowlist.json"), ComponentSets: []string{"0.43.0"},
 				InitDataDigest: sha256Hex("cd"), SandboxID: "sandbox-1", TDXTCBStatus: []string{"UpToDate", "SWHardeningNeeded"},
 				DiscoveryURL: "https://ta.example", ServerName: "lb.internal", AllowPartial: true,
+				AllowedHosts: []string{"host.docker.internal"}, AllowedOrigins: []string{"http://localhost:3000"},
 			},
 		},
 		{
@@ -234,6 +236,16 @@ func TestRemoteAddRefusesPinCombination(t *testing.T) {
 			name:    "SNP TCB floor beside Trust Authority images",
 			pins:    []string{"--ta-images", "ta-images.json", "--operator-keys", "cluster.pub", "--min-tcb", "1,0,0,0"},
 			wantErr: "--min-tcb cannot be combined with --ta-images",
+		},
+		{
+			name:    "allowed host with trailing dot leaves config untouched",
+			pins:    []string{"--measurements", rtmr3, "--allow-host", "host.docker.internal."},
+			wantErr: "--allow-host",
+		},
+		{
+			name:    "plain http allowed origin on another machine leaves config untouched",
+			pins:    []string{"--measurements", rtmr3, "--allow-origin", "http://chat.example"},
+			wantErr: "--allow-origin",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
