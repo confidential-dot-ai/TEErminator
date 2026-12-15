@@ -45,7 +45,7 @@ $ export OPENAI_API_KEY=$(./teerminator remote local-key localhost:12345)
 $ export OPENAI_BASE_URL=http://localhost:12345
 ```
 
-Only `remote local-key` prints the key. To refuse every client that holds the current key, rotate it; a running daemon takes the new key on its next reload:
+Only `remote local-key` prints the key. To refuse every client that holds the current key, rotate it. A running daemon takes the new key on its next reload and closes the WebSockets opened with the old one:
 
 ```
 $ ./teerminator remote rotate-local-key localhost:12345
@@ -57,7 +57,7 @@ The proxy logs one line per request: the remote's local address, the method, the
 
 The proxy listens only on a loopback address, such as `127.0.0.1`, `[::1]` or `localhost`. To listen on another address, such as `0.0.0.0` for a container, pass `--allow-non-loopback` both to `remote add` and to `start`. Every machine that can reach that address can then reach the proxy, so store a token to make it ask for the local key.
 
-**Upgrade note:** a client of a remote that stores a token must now send its local key. On its first run, `start` generates a local key for each such remote and saves it; print it with `remote local-key`. A remote on an address that is not loopback no longer starts without `start --allow-non-loopback`. An older version cannot read a config that holds a local key.
+**Upgrade note:** a client of a remote that stores a token must now send its local key. On its first run, `start` generates a local key for each such remote and saves it; print it with `remote local-key`. A remote on an address that is not loopback no longer starts without `start --allow-non-loopback`. A browser page cannot set either header on a WebSocket handshake or an `EventSource` request, so a page of an allowed origin can no longer open either one to a remote that stores a token. An older version cannot read a config that holds a local key.
 
 The proxy forwards only a request whose `Host` is an IP address or `localhost`. It answers any other with `403`, and that includes `localhost.` with a trailing dot. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name should use the IP address instead.
 
@@ -88,7 +88,7 @@ The proxy then forwards a request whose only `Origin` header is exactly that ori
 - The origin of a desktop app or a browser extension is written exactly as the app sends it.
 - A CORS preflight (`OPTIONS` with `Access-Control-Request-Method`) carries no credential, so the proxy forwards it from an allowed origin without the local key and without the stored token.
 - The proxy adds no CORS headers of its own. The remote's headers pass through, and they decide whether the page can read a reply. The request is forwarded with the token whether or not the page can read the reply.
-- Removing an allowed origin does not close a WebSocket that its page already opened. Restart the daemon to close it.
+- Removing an allowed origin restarts the tunnel when the daemon reloads, which closes every WebSocket open through it.
 
 To an address other than those three, a browser sends neither header on a plain GET, such as a page load, an image or a script. The proxy therefore also answers `403` to three other ways to address a loopback listener: `0.0.0.0`, `[::]` and an IPv4-mapped address such as `[::ffff:127.0.0.1]`. Two cases stay open, and in both a page of another origin cannot read the reply:
 
@@ -586,7 +586,8 @@ A remote whose local address is not on loopback starts only with `start --allow-
 The running daemon watches the config file: a `remote add`/`remote rm` or `certs add`/
 `certs rm` from another terminal is picked up within a couple of seconds, starting or
 stopping only the affected tunnels — no restart needed. Send `SIGHUP` to reload
-immediately. A tunnel whose policy or trust store changed is restarted; an edit that
+immediately. A tunnel whose policy or trust store changed is restarted, which closes
+its WebSockets; an edit that
 fails to apply (e.g. a port already taken) is logged and the daemon keeps serving the
 rest. The config file refuses unknown keys, so a misspelled pin such as `routeDigests`
 fails the load instead of loading as unset; a reload that fails keeps the running
