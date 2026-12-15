@@ -41,6 +41,7 @@ func TestOnlyPathsUnderTheBaseAreForwarded(t *testing.T) {
 		{"encoded letter", "GET", "/v1/%41bc", "/v1/%41bc"},
 		{"dots inside a segment", "GET", "/v1/a..b/.well-known/...", "/v1/a..b/.well-known/..."},
 		{"pipe, which Go percent-encodes", "GET", "/v1/a|b", "/v1/a%7Cb"},
+		{"pipe, which makes Go re-encode the whole path", "GET", "/v1/a%3Bb%41|c", "/v1/a;bA%7Cc"},
 		{"empty segment", "GET", "/v1//models", "/v1//models"},
 		{"root", "GET", "/", "/"},
 	}
