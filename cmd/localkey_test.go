@@ -71,6 +71,28 @@ func TestRemoteAuthGivesALocalKeyWithoutPrintingIt(t *testing.T) {
 	}
 }
 
+func TestRemoteAuthRefusesAnEmptyToken(t *testing.T) {
+	useTempConfigDir(t)
+	stored := config.Remote{Local: "127.0.0.1:8080", Remote: "https://lb.example", Auth: config.AuthToken, Token: "stored-token", LocalKey: "old-key"}
+	if err := (&config.Config{Remotes: []config.Remote{stored}}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{"empty": "", "newline": "\n", "blank": " \t\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			tokenFile := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(tokenFile, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := run(t, newRemoteAuthCmd("teerm"), "127.0.0.1:8080", tokenFile); err == nil {
+				t.Errorf("remote auth with token file %q succeeded, want an error", content)
+			}
+			if got := storedRemote(t); got.Token != stored.Token || got.LocalKey != stored.LocalKey {
+				t.Errorf("after a refused remote auth, the remote has token %q and local key %q, want %q and %q", got.Token, got.LocalKey, stored.Token, stored.LocalKey)
+			}
+		})
+	}
+}
+
 func TestRemoteLocalKeyPrintsAndRotateReplacesIt(t *testing.T) {
 	useTempConfigDir(t)
 	if err := (&config.Config{Remotes: []config.Remote{

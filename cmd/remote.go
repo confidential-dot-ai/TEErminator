@@ -548,6 +548,10 @@ func newRemoteAuthCmd(name string) *cobra.Command {
 				}
 				token = strings.TrimRight(string(data), "\r\n")
 			}
+			// An empty token would turn the local-key check off.
+			if strings.TrimSpace(token) == "" {
+				return fmt.Errorf("the token from %s is empty", tokenSrc)
+			}
 
 			cfg, err := config.Load()
 			if err != nil {
