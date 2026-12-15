@@ -157,7 +157,8 @@ const attestDeadline = 60 * time.Second
 // leaf capture, bundle shape (version, nonce echo), served chain parsing and
 // committed-CA selection, identity-proof field equality, hardware evidence over
 // the recomputed transcript, proof of possession, mesh-leaf chain, serving-leaf
-// trust, measurement policy, workload policy, policy history, route check. With operator keys
+// trust, measurement policy and platform pins, leaf stamps and workload policy,
+// mesh-CA pin, TDX completeness, policy history, route check. With operator keys
 // the route publication is fetched alongside the handshake and checked last;
 // a revision below the floor, or a digest no re-fetch reconciles, gets one
 // more attestation on new connections.
@@ -242,40 +243,11 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 	nonceB64 := base64.RawURLEncoding.EncodeToString(nonce)
 
-	u := *e.attestURL
-	q := u.Query()
-	q.Set("nonce", nonceB64)
-	u.RawQuery = q.Encode()
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	resp, err := e.requestBundle(ctx, nonceB64)
 	if err != nil {
-		return nil, fmt.Errorf("attest-lb: build request: %w", err)
+		return nil, err
 	}
-	resp, err := getRetrying(e.client, req)
-	if err != nil {
-		return nil, fmt.Errorf("attest-lb: fetch attestation: %w", err)
-	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			slog.Error("error closing response Body", "error", err)
-		}
-	}()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-			// The front door is shedding load (429) or refusing new attested
-			// sessions until its route manifest is fresh (503 routes_stale).
-			// No attestation happened, so nothing is forwarded: surface the
-			// upstream status and Retry-After to the client rather than
-			// masking a retryable signal as a proxy failure.
-			return nil, &CapacityError{
-				StatusCode: resp.StatusCode,
-				RetryAfter: resp.Header.Get("Retry-After"),
-				Body:       body,
-			}
-		}
-		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %s", resp.StatusCode, body)
-	}
+	defer closeBody(resp)
 
 	// (a) The exact leaf on this connection is what the evidence must bind and
 	// what the proxy pins forwarded traffic to.
@@ -285,18 +257,9 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 
 	// (b) Bundle shape: distinct binding identifier, exact nonce echo.
-	var bundle attestationBundle
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&bundle); err != nil {
-		return nil, fmt.Errorf("attest-lb: decode bundle: %w", err)
-	}
-	if bundle.Version != attestLBVersion {
-		return nil, fmt.Errorf("attest-lb: response version %q does not match the required binding identifier %q (no cross-endpoint fallback)", bundle.Version, attestLBVersion)
-	}
-	if bundle.Nonce != nonceB64 {
-		return nil, fmt.Errorf("attest-lb: nonce mismatch (LB echoed %q)", bundle.Nonce)
-	}
-	if !isTEEFrontDoorMode(bundle.FrontDoorMode) {
-		return nil, fmt.Errorf("attest-lb: unsupported front_door_mode %q (want %q or %q; %q is attest-pq-only)", bundle.FrontDoorMode, frontDoorModeTA, frontDoorModeACME, frontDoorModeWebPKI)
+	bundle, err := decodeBundle(resp.Body, nonceB64)
+	if err != nil {
+		return nil, err
 	}
 	// The served digest is read, not trusted: the transcript commits it, so a
 	// forged value fails the evidence check below.
@@ -308,31 +271,10 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		return nil, fmt.Errorf("attest-lb: bundle: %w", err)
 	}
 
-	// (c) Served chain: first block is the mesh leaf; the committed CA is
-	// selected among the remaining blocks by the proof's mesh_ca_sha256.
-	if bundle.TACertPEM == "" {
-		return nil, fmt.Errorf("attest-lb: bundle carries no ta_cert_pem; upgrade the front door to C8s v0.109 or later")
-	}
-	meshLeaf, servedCAs, err := parseTACertPEM(bundle.TACertPEM)
+	// (c), (d) The served mesh leaf and the CA the identity proof names.
+	meshLeaf, committedCA, err := servedMeshIdentity(bundle)
 	if err != nil {
-		return nil, fmt.Errorf("attest-lb: %w", err)
-	}
-	committedCA, err := selectCommittedCA(servedCAs, bundle.IdentityProof.MeshCASHA256)
-	if err != nil {
-		return nil, fmt.Errorf("attest-lb: %w", err)
-	}
-
-	// (d) Identity-proof fields must name exactly the parsed certificates.
-	if bundle.IdentityProof.Algorithm != proofAlgorithmECDSASHA384 {
-		return nil, fmt.Errorf("attest-lb: unsupported identity-proof algorithm %q (want %q)", bundle.IdentityProof.Algorithm, proofAlgorithmECDSASHA384)
-	}
-	leafHash, err := base64.RawURLEncoding.DecodeString(bundle.IdentityProof.LeafSHA256)
-	if err != nil {
-		return nil, fmt.Errorf("attest-lb: decode identity_proof.leaf_sha256: %w", err)
-	}
-	meshLeafSum := sha256.Sum256(meshLeaf.Raw)
-	if !bytes.Equal(leafHash, meshLeafSum[:]) {
-		return nil, fmt.Errorf("attest-lb: identity_proof.leaf_sha256 does not match the served mesh leaf")
+		return nil, err
 	}
 
 	// (e) Recompute report_data from the CONNECTION's serving leaf, the parsed
@@ -423,25 +365,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	// attestation — a present-but-damaged stamp is an error even unpinned, a
 	// verifier must not read damage as absence — and ENFORCED only when the
 	// remote pins a workload name or an allowlist file.
-	stamp, err := armtls.MatchedWorkloadFromCert(meshLeaf)
-	if err != nil {
-		return nil, fmt.Errorf("attest-lb: workload policy: %w", err)
-	}
-	v.Stamp = stamp
-	if v.SandboxID, err = sandboxIDFromCert(meshLeaf); err != nil {
-		return nil, fmt.Errorf("attest-lb: sandbox ID: %w", err)
-	}
-	if want := r.SandboxID; want != "" && v.SandboxID != want {
-		if v.SandboxID == "" {
-			return nil, fmt.Errorf("attest-lb: sandbox ID pin %q set but the mesh leaf carries no sandbox ID", want)
-		}
-		return nil, fmt.Errorf("attest-lb: mesh leaf sandbox ID %q does not match the pinned %q", v.SandboxID, want)
-	}
-	if v.ComponentSet, err = componentSetFromCert(meshLeaf); err != nil {
-		return nil, fmt.Errorf("attest-lb: component set: %w", err)
-	}
-	if err := checkComponentSetPins(v.ComponentSet, r.ComponentSets); err != nil {
-		return nil, fmt.Errorf("attest-lb: %w", err)
+	if err := checkLeafStamps(meshLeaf, r, v); err != nil {
+		return nil, err
 	}
 	allowlist, allowlistSource := []byte(nil), r.AllowlistPath
 	if derived != nil {
@@ -453,11 +378,11 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 	}
 	// A ta_images remote always holds the stamp to the chain's allowlist.
 	if derived != nil || r.WorkloadName != "" || allowlist != nil {
-		if err := checkWorkloadPolicy(stamp, v.ComponentSet, r.WorkloadName, allowlist, allowlistSource); err != nil {
+		if err := checkWorkloadPolicy(v.Stamp, v.ComponentSet, r.WorkloadName, allowlist, allowlistSource); err != nil {
 			return nil, fmt.Errorf("attest-lb: %w", err)
 		}
-		v.WorkloadName = stamp.Name
-		v.AllowlistVersion = stamp.AllowlistVersion
+		v.WorkloadName = v.Stamp.Name
+		v.AllowlistVersion = v.Stamp.AllowlistVersion
 	}
 
 	// An operator CA pin upgrades the derived-CA verdict to specific-cluster
@@ -476,22 +401,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		return nil, errors.New("attest-lb: mesh_ca_not_pinned: the router's mesh CA is none of the CAs pinned with `certs add`")
 	}
 
-	// TDX completeness rule: MRTD (the only register the launch-digest
-	// allowlist covers on TDX) measures just the TDVF firmware, so without an
-	// image pin the guest kernel (RTMR[1]) and rootfs (RTMR[2]) are unmeasured.
-	// A deployment-class verdict rests on that measurement policy alone and is
-	// refused; a specific-cluster verdict additionally rests on the operator's
-	// mesh-CA pin, so it passes with a prominent warning instead. SNP needs no
-	// equivalent: its launch digest (with kernel-hashes) already covers
-	// firmware, kernel, initrd, and cmdline. Keying on pins.image says exactly
-	// "the full tuple was enforced": enforce above already failed the verdict
-	// closed unless the launch digest byte-equalled this manifest's MRTD, so a
-	// run that reaches here with a manifest matched all three registers.
-	if isTDXPlatform(platform) && !pins.imagePinned() {
-		if v.TrustMode == TrustDeploymentClass {
-			return nil, fmt.Errorf("attest-lb: configuration error: deployment-class trust over TDX evidence needs an image pin — the measurement allowlist covers only MRTD, which measures the TDVF firmware, so the guest kernel and rootfs are unmeasured; pin the full MRTD+RTMR[1]+RTMR[2] tuple with `remote add --image-manifest`")
-		}
-		v.addWarning("TDX policy covers MRTD only — the guest kernel (RTMR[1]) and rootfs (RTMR[2]) are UNMEASURED by this policy; pin the full image tuple with `remote add --image-manifest`")
+	if err := checkTDXCompleteness(platform, pins, v); err != nil {
+		return nil, err
 	}
 	// The evidence binds this check's nonce, so the history is current.
 	if err := e.judgePolicyHistory(ctx, v, history); err != nil {
@@ -515,6 +426,127 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		v.demote("the route: no route digest or route operator key is pinned (--route-digest, --route-operator-key or --ta-images), so nothing proves where the router sends this traffic")
 	}
 	return v, nil
+}
+
+// requestBundle asks the front door for an attestation bound to the nonce.
+// It closes the body of a refused response; the caller closes the body of
+// the response it returns, which is untrusted.
+func (e *EndpointAttester) requestBundle(ctx context.Context, nonceB64 string) (*http.Response, error) {
+	u := *e.attestURL
+	q := u.Query()
+	q.Set("nonce", nonceB64)
+	u.RawQuery = q.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("attest-lb: build request: %w", err)
+	}
+	resp, err := getRetrying(e.client, req)
+	if err != nil {
+		return nil, fmt.Errorf("attest-lb: fetch attestation: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer closeBody(resp)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
+			// The front door is shedding load (429) or refusing new attested
+			// sessions until its route manifest is fresh (503 routes_stale).
+			// No attestation happened, so nothing is forwarded: surface the
+			// upstream status and Retry-After to the client rather than
+			// masking a retryable signal as a proxy failure.
+			return nil, &CapacityError{
+				StatusCode: resp.StatusCode,
+				RetryAfter: resp.Header.Get("Retry-After"),
+				Body:       body,
+			}
+		}
+		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %s", resp.StatusCode, body)
+	}
+	return resp, nil
+}
+
+func closeBody(resp *http.Response) {
+	if err := resp.Body.Close(); err != nil {
+		slog.Error("error closing response Body", "error", err)
+	}
+}
+
+// decodeBundle reads the attest-lb bundle and checks its version, nonce echo
+// and front-door mode. Nothing in it is trusted until the evidence binds it.
+func decodeBundle(body io.Reader, nonceB64 string) (attestationBundle, error) {
+	var bundle attestationBundle
+	if err := json.NewDecoder(io.LimitReader(body, 1<<20)).Decode(&bundle); err != nil {
+		return attestationBundle{}, fmt.Errorf("attest-lb: decode bundle: %w", err)
+	}
+	if bundle.Version != attestLBVersion {
+		return attestationBundle{}, fmt.Errorf("attest-lb: response version %q does not match the required binding identifier %q (no cross-endpoint fallback)", bundle.Version, attestLBVersion)
+	}
+	if bundle.Nonce != nonceB64 {
+		return attestationBundle{}, fmt.Errorf("attest-lb: nonce mismatch (LB echoed %q)", bundle.Nonce)
+	}
+	if !isTEEFrontDoorMode(bundle.FrontDoorMode) {
+		return attestationBundle{}, fmt.Errorf("attest-lb: unsupported front_door_mode %q (want %q or %q; %q is attest-pq-only)", bundle.FrontDoorMode, frontDoorModeTA, frontDoorModeACME, frontDoorModeWebPKI)
+	}
+	return bundle, nil
+}
+
+// servedMeshIdentity returns the served mesh leaf and the CA the identity
+// proof names. Neither is trusted until the evidence binds them.
+func servedMeshIdentity(bundle attestationBundle) (*x509.Certificate, *x509.Certificate, error) {
+	// (c) Served chain: first block is the mesh leaf; the committed CA is
+	// selected among the remaining blocks by the proof's mesh_ca_sha256.
+	if bundle.TACertPEM == "" {
+		return nil, nil, fmt.Errorf("attest-lb: bundle carries no ta_cert_pem; upgrade the front door to C8s v0.109 or later")
+	}
+	meshLeaf, servedCAs, err := parseTACertPEM(bundle.TACertPEM)
+	if err != nil {
+		return nil, nil, fmt.Errorf("attest-lb: %w", err)
+	}
+	committedCA, err := selectCommittedCA(servedCAs, bundle.IdentityProof.MeshCASHA256)
+	if err != nil {
+		return nil, nil, fmt.Errorf("attest-lb: %w", err)
+	}
+
+	// (d) Identity-proof fields must name exactly the parsed certificates.
+	if bundle.IdentityProof.Algorithm != proofAlgorithmECDSASHA384 {
+		return nil, nil, fmt.Errorf("attest-lb: unsupported identity-proof algorithm %q (want %q)", bundle.IdentityProof.Algorithm, proofAlgorithmECDSASHA384)
+	}
+	leafHash, err := base64.RawURLEncoding.DecodeString(bundle.IdentityProof.LeafSHA256)
+	if err != nil {
+		return nil, nil, fmt.Errorf("attest-lb: decode identity_proof.leaf_sha256: %w", err)
+	}
+	meshLeafSum := sha256.Sum256(meshLeaf.Raw)
+	if !bytes.Equal(leafHash, meshLeafSum[:]) {
+		return nil, nil, fmt.Errorf("attest-lb: identity_proof.leaf_sha256 does not match the served mesh leaf")
+	}
+	return meshLeaf, committedCA, nil
+}
+
+// checkLeafStamps reads the stamps the mesh CA vouches for into v and holds
+// them to the remote's sandbox ID and component set pins.
+// INVARIANT: meshLeaf already chains to the committed CA.
+func checkLeafStamps(meshLeaf *x509.Certificate, r config.Remote, v *SessionVerdict) error {
+	stamp, err := armtls.MatchedWorkloadFromCert(meshLeaf)
+	if err != nil {
+		return fmt.Errorf("attest-lb: workload policy: %w", err)
+	}
+	v.Stamp = stamp
+	if v.SandboxID, err = sandboxIDFromCert(meshLeaf); err != nil {
+		return fmt.Errorf("attest-lb: sandbox ID: %w", err)
+	}
+	if want := r.SandboxID; want != "" && v.SandboxID != want {
+		if v.SandboxID == "" {
+			return fmt.Errorf("attest-lb: sandbox ID pin %q set but the mesh leaf carries no sandbox ID", want)
+		}
+		return fmt.Errorf("attest-lb: mesh leaf sandbox ID %q does not match the pinned %q", v.SandboxID, want)
+	}
+	if v.ComponentSet, err = componentSetFromCert(meshLeaf); err != nil {
+		return fmt.Errorf("attest-lb: component set: %w", err)
+	}
+	if err := checkComponentSetPins(v.ComponentSet, r.ComponentSets); err != nil {
+		return fmt.Errorf("attest-lb: %w", err)
+	}
+	return nil
 }
 
 // isTEEFrontDoorMode reports whether mode keeps the public serving key inside
