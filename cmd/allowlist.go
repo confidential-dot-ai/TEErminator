@@ -100,7 +100,7 @@ attestation check still applies.
 			if pin {
 				check.AllowlistPath = ""
 			}
-			res, err := proxy.FetchAllowlist(ctx, check, cfg.Certs)
+			res, err := fetchAllowlist(ctx, check, cfg.Certs)
 			if err != nil {
 				return err
 			}
@@ -120,9 +120,8 @@ attestation check still applies.
 			if err != nil {
 				return err
 			}
-			r.AllowlistPath = stored
-			if err := cfg.Save(); err != nil {
-				return fmt.Errorf("saving config: %w", err)
+			if err := pinAllowlist(*r, cfg.Certs, stored); err != nil {
+				return err
 			}
 			fmt.Printf("Pinned %s as the allowlist for %s: every attest-lb handshake now requires the stamp to name this file's exact bytes.\n", stored, r.Local)
 			return nil
@@ -211,6 +210,28 @@ func writeAllowlistFile(path string, raw []byte) (err error) {
 // printFetchSummary reports what was written and on what basis, including the
 // guarantee's shape — a reader of this output must not come away thinking the
 // hardware attested the allowlist.
+// fetchAllowlist is proxy.FetchAllowlist; tests replace it.
+var fetchAllowlist = proxy.FetchAllowlist
+
+// pinAllowlist stores the pin into the config as it is now, so a change saved
+// during the fetch, such as a rotated local key, is kept. It refuses when the
+// remote's policy changed meanwhile.
+func pinAllowlist(fetched config.Remote, fetchedCerts []config.Cert, stored string) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("loading config: %w", err)
+	}
+	current := cfg.FindByLocal(fetched.Local)
+	if current == nil || checkedPolicy(*current, cfg.Certs) != checkedPolicy(fetched, fetchedCerts) {
+		return fmt.Errorf("%s changed in the config during the fetch, so the allowlist is not pinned: run the fetch again", fetched.Local)
+	}
+	current.AllowlistPath = stored
+	if err := cfg.Save(); err != nil {
+		return fmt.Errorf("saving config: %w", err)
+	}
+	return nil
+}
+
 func printFetchSummary(out string, res *proxy.AllowlistFetch) {
 	doc := res.Document
 	v := res.Verdict

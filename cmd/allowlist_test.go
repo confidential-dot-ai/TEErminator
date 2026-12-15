@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
+	"github.com/confidential-dot-ai/TEErminator/internal/proxy"
 	"github.com/confidential-dot-ai/TEErminator/internal/verifier"
 )
 
@@ -222,5 +224,34 @@ func TestComponentSetFailure(t *testing.T) {
 				t.Fatalf("componentSetFailure(%+v, pin %v) = %v, want failure %v", tc.r, tc.pin, err, tc.fail)
 			}
 		})
+	}
+}
+
+func TestAllowlistPinKeepsALocalKeyRotatedDuringTheFetch(t *testing.T) {
+	useTempConfigDir(t)
+	rotated := strings.Repeat("ab", 32)
+	if err := (&config.Config{Remotes: []config.Remote{{Local: "127.0.0.1:8080", Remote: "https://lb.example", Mode: config.AttestEndpoint, Token: "stored-token", LocalKey: "old-key"}}}).Save(); err != nil {
+		t.Fatal(err)
+	}
+	original := fetchAllowlist
+	t.Cleanup(func() { fetchAllowlist = original })
+	fetchAllowlist = func(context.Context, config.Remote, []config.Cert) (*proxy.AllowlistFetch, error) {
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		cfg.Remotes[0].LocalKey = rotated
+		if err := cfg.Save(); err != nil {
+			return nil, err
+		}
+		return &proxy.AllowlistFetch{Verdict: &verifier.SessionVerdict{}, Document: &verifier.FetchedAllowlist{Raw: canonicalDoc}}, nil
+	}
+
+	out := filepath.Join(t.TempDir(), "allowlist.json")
+	if _, err := run(t, newAllowlistCmd(DefaultName), "fetch", "127.0.0.1:8080", "-o", out, "--pin"); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedRemote(t); got.LocalKey != rotated || got.AllowlistPath != out {
+		t.Errorf("after allowlist fetch --pin, the remote has local key %q and allowlist %q, want the rotated key and %q", got.LocalKey, got.AllowlistPath, out)
 	}
 }
