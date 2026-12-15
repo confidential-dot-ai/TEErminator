@@ -396,9 +396,8 @@ func newH3Transport(target *url.URL, opts Options) (*h3Transport, error) {
 }
 
 // RoundTrip tries HTTP/3 first; on failure it marks the host and falls back to
-// standard HTTP/1.1 or HTTP/2. Connection-level failures (such as a QUIC
-// handshake rejection) occur before any request body is consumed, so the
-// original request can safely be forwarded via the fallback transport.
+// standard HTTP/1.1 or HTTP/2. A failed HTTP/3 attempt closes the request body,
+// so HTTP/3 is tried only when the body can be sent again (see do).
 //
 // Attestation handling is driven entirely by this remote's configured Mode:
 //   - AttestNone: forward without attestation.
@@ -420,29 +419,65 @@ func (t *h3Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // do performs the actual HTTP/3-then-fallback round trip without any attestation
-// handling.
+// handling. HTTP/3 is skipped for a body that cannot be replayed: a known
+// length up to maxReplayBody is buffered first, anything else goes straight to
+// the fallback.
 func (t *h3Transport) do(req *http.Request, host string) (*http.Response, error) {
 	t.mu.RLock()
 	skip := t.noH3[host]
 	t.mu.RUnlock()
+	if skip || req.URL.Scheme != "https" {
+		return t.fallback.RoundTrip(req)
+	}
 
-	var (
-		resp *http.Response
-		err  error
-	)
-	if !skip && req.URL.Scheme == "https" {
-		resp, err = t.h3.RoundTrip(req)
+	req, replayable, err := withReplayableBody(req)
+	if err != nil {
+		return nil, err
+	}
+	if !replayable {
+		return t.fallback.RoundTrip(req)
+	}
+	resp, err := t.h3.RoundTrip(req)
+	if err == nil {
+		return resp, nil
+	}
+	t.mu.Lock()
+	t.noH3[host] = true
+	t.mu.Unlock()
+
+	if req.GetBody != nil {
+		body, err := req.GetBody()
 		if err != nil {
-			t.mu.Lock()
-			t.noH3[host] = true
-			t.mu.Unlock()
+			return nil, fmt.Errorf("rebuilding the request body for the fallback: %w", err)
 		}
+		req = req.Clone(req.Context())
+		req.Body = body
 	}
+	return t.fallback.RoundTrip(req)
+}
 
-	if resp == nil {
-		resp, err = t.fallback.RoundTrip(req)
+// withReplayableBody returns req with a body that GetBody can rebuild, and
+// whether it has one. A body of unknown length or larger than maxReplayBody is
+// left untouched and reported as not replayable.
+func withReplayableBody(req *http.Request) (*http.Request, bool, error) {
+	if req.Body == nil || req.Body == http.NoBody || req.GetBody != nil {
+		return req, true, nil
 	}
-	return resp, err
+	if req.ContentLength <= 0 || req.ContentLength > maxReplayBody {
+		return req, false, nil
+	}
+	buf, err := io.ReadAll(io.LimitReader(req.Body, req.ContentLength))
+	_ = req.Body.Close() // read whole or failed already; a close error adds nothing
+	if err != nil {
+		return nil, false, fmt.Errorf("reading the request body: %w", err)
+	}
+	if int64(len(buf)) != req.ContentLength {
+		return nil, false, fmt.Errorf("reading the request body: got %d bytes, want %d", len(buf), req.ContentLength)
+	}
+	req = req.Clone(req.Context())
+	req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(buf)), nil }
+	req.Body, _ = req.GetBody()
+	return req, true, nil
 }
 
 // roundTripEndpoint is the AttestEndpoint path: attest the session against the
@@ -490,8 +525,9 @@ func (t *h3Transport) roundTripEndpoint(req *http.Request, host string) (*http.R
 	return resp, err
 }
 
-// maxReplayBody is the largest request body kept so a request the router
-// refuses before forwarding can be sent again.
+// maxReplayBody is the largest request body kept so a request can be sent
+// again: after the router refuses it before forwarding, or after a failed
+// HTTP/3 attempt.
 const maxReplayBody = 1 << 20
 
 // replayRecorder keeps what is read from r, up to maxReplayBody bytes. The
