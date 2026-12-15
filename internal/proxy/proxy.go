@@ -161,7 +161,9 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	watchCtx, watchCancel := context.WithCancel(ctx)
 
 	server := &http.Server{
-		Handler: forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, rp)),
+		Handler: forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, forPathsUnderTheBaseOnly(rp))),
+		// Lets forPathsUnderTheBaseOnly refuse "OPTIONS *", which the server would otherwise answer itself.
+		DisableGeneralOptionsHandler: true,
 	}
 
 	ln, err := net.Listen("tcp", localAddr)
