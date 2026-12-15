@@ -80,7 +80,7 @@ forward to it).`,
 				fmt.Printf("%s: %s\n", r.Local, results[i].Detail)
 			}
 
-			if err := saveStatuses(cfg.Remotes, results); err != nil {
+			if err := saveStatuses(cfg, results); err != nil {
 				return fmt.Errorf("saving checked statuses: %w", err)
 			}
 
@@ -106,16 +106,23 @@ forward to it).`,
 }
 
 // saveStatuses writes the checked statuses into the config as it is now, so a
-// change saved while the checks ran, such as a rotated local key, is kept.
-func saveStatuses(checked []config.Remote, results []proxy.CheckResult) error {
+// change saved while the checks ran, such as a rotated local key, is kept. A
+// remote whose policy or trust store changed meanwhile keeps its status.
+func saveStatuses(checked *config.Config, results []proxy.CheckResult) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
 	}
-	for i, r := range checked {
-		if current := cfg.FindByLocal(r.Local); current != nil {
+	for i, r := range checked.Remotes {
+		current := cfg.FindByLocal(r.Local)
+		if current != nil && checkedPolicy(*current, cfg.Certs) == checkedPolicy(r, checked.Certs) {
 			current.Status = results[i].Status
 		}
 	}
 	return cfg.Save()
+}
+
+func checkedPolicy(r config.Remote, certs []config.Cert) string {
+	r.LocalKey = ""
+	return tunnelKey(r, certs)
 }

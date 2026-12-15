@@ -78,3 +78,26 @@ func TestStatusKeepsALocalKeyRotatedWhileItChecks(t *testing.T) {
 		t.Errorf("after status, the remote has local key %q and status %s, want the rotated key and %s", got.LocalKey, got.Status, config.StatusUntrusted)
 	}
 }
+
+func TestStatusLeavesARemoteReplacedWhileItChecks(t *testing.T) {
+	useTempConfigDir(t)
+	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		replaced := &config.Config{Remotes: []config.Remote{{Local: "127.0.0.1:8080", Remote: "https://other.example", Status: config.StatusUnknown}}}
+		if err := replaced.Save(); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer backend.Close()
+	if err := (&config.Config{Remotes: []config.Remote{{Local: "127.0.0.1:8080", Remote: backend.URL}}}).Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := newStatusCmd()
+	cmd.SetArgs([]string{"--timeout", "5s"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got := storedRemote(t); got.Remote != "https://other.example" || got.Status != config.StatusUnknown {
+		t.Errorf("after status, the remote is %s with status %s, want the replacement with status %s", got.Remote, got.Status, config.StatusUnknown)
+	}
+}
