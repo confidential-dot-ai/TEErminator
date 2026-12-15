@@ -10,13 +10,14 @@ import (
 )
 
 // logged writes one line per request with no header value, body or token: the caller is the fingerprint of the local key it presented, or none.
-func logged(remoteName, localKey string, next http.Handler) http.Handler {
+// It hands each connection a protocol switch takes over to upgraded.
+func logged(remoteName, localKey string, upgraded *upgradedConns, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller := "none"
 		if presentsLocalKey(r, localKey) {
 			caller = fingerprintOf(localKey)
 		}
-		recorder := &statusRecorder{ResponseWriter: w}
+		recorder := &statusRecorder{ResponseWriter: w, upgraded: upgraded}
 		// Deferred, so a reply the proxy aborts with a panic is logged too.
 		defer func() {
 			slog.Info("request", "remote", remoteName, "method", r.Method, "path", r.URL.Path, "status", recorder.statusSent(), "caller", caller)
@@ -27,7 +28,8 @@ func logged(remoteName, localKey string, next http.Handler) http.Handler {
 
 type statusRecorder struct {
 	http.ResponseWriter
-	status int
+	status   int
+	upgraded *upgradedConns
 }
 
 func (s *statusRecorder) WriteHeader(status int) {
@@ -52,10 +54,11 @@ func (s *statusRecorder) Unwrap() http.ResponseWriter {
 // Hijack takes over the connection for a protocol switch, which writes its 101 itself.
 func (s *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	conn, buffered, err := http.NewResponseController(s.ResponseWriter).Hijack()
-	if err == nil {
-		s.status = http.StatusSwitchingProtocols
+	if err != nil {
+		return nil, nil, err
 	}
-	return conn, buffered, err
+	s.status = http.StatusSwitchingProtocols
+	return s.upgraded.add(conn), buffered, nil
 }
 
 func (s *statusRecorder) statusSent() int {

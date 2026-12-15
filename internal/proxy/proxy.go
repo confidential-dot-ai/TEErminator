@@ -67,6 +67,7 @@ type Tunnel struct {
 	transport *h3Transport
 	cancel    context.CancelFunc
 	done      chan struct{}
+	upgraded  *upgradedConns
 }
 
 // Addr returns the network address the tunnel is listening on.
@@ -166,8 +167,9 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	// cancelled before Shutdown has a chance to drain them.
 	watchCtx, watchCancel := context.WithCancel(ctx)
 
+	upgraded := &upgradedConns{}
 	server := &http.Server{
-		Handler: logged(remoteName, opts.Remote.LocalKey, forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, forCallersWithTheLocalKey(opts.Remote.Token, opts.Remote.LocalKey, rp)))),
+		Handler: logged(remoteName, opts.Remote.LocalKey, upgraded, forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, forCallersWithTheLocalKey(opts.Remote.Token, opts.Remote.LocalKey, rp)))),
 	}
 
 	ln, err := net.Listen("tcp", localAddr)
@@ -186,6 +188,7 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 		transport: transport,
 		cancel:    watchCancel,
 		done:      make(chan struct{}),
+		upgraded:  upgraded,
 	}
 
 	go func() {
@@ -208,10 +211,13 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 }
 
 // Stop gracefully shuts down the tunnel, waiting for active requests to
-// complete (up to 5 seconds) before forcefully closing connections.
+// complete (up to 5 seconds) before forcefully closing connections. It closes
+// at once every connection a protocol switch took over, such as a WebSocket,
+// so a client the new config refuses keeps none.
 func (t *Tunnel) Stop() error {
 	t.cancel()
 	<-t.done
+	t.upgraded.closeAll()
 	return t.transport.Close()
 }
 
