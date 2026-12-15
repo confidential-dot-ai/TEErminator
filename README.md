@@ -36,6 +36,25 @@ $ ./teerminator remote add localhost:12345 https://example.com/v2/
 $ cat SECRETTOKEN | ./teerminator remote auth localhost:12345 -
 ```
 
+A remote that stores a token also has a local key: 32 random bytes that `remote auth` generates and keeps in the same config file. Only a client that sends the local key gets the stored token. Send it where an SDK puts its API key, as `Authorization: Bearer <key>` or `x-api-key: <key>`. The proxy answers any other request with `401`, without contacting the remote or attesting it. It removes the local key and every other credential header the client sent (`Authorization`, `Proxy-Authorization`, `x-api-key`, `api-key`, `x-goog-api-key`, `Cookie`), then sends the stored token as `Authorization: Bearer <token>`.
+
+To give a client the local key, print it and pass it as the client's API key:
+
+```
+$ export OPENAI_API_KEY=$(./teerminator remote local-key localhost:12345)
+$ export OPENAI_BASE_URL=http://localhost:12345
+```
+
+Only `remote local-key` prints the key. To refuse every client that holds the current key, rotate it; a running daemon takes the new key on its next reload:
+
+```
+$ ./teerminator remote rotate-local-key localhost:12345
+```
+
+A remote without a stored token is unchanged: the client's own credential goes to the remote.
+
+**Upgrade note:** a client of a remote that stores a token must now send its local key. On its first run, `start` generates a local key for each such remote and saves it; print it with `remote local-key`. An older version cannot read a config that holds a local key.
+
 The proxy forwards only a request whose `Host` is an IP address or `localhost`. It answers any other with `403`, and that includes `localhost.` with a trailing dot. Without that rule, a web page could reach the proxy through a DNS name that resolves to your machine and use the stored token. A client that reaches the proxy by another name should use the IP address instead.
 
 Where a client can only use a name, such as `host.docker.internal` from a container or a Compose service name, allow that name when you add the remote:
@@ -46,7 +65,7 @@ $ ./teerminator remote add localhost:12345 https://example.com/v2/ --allow-host 
 
 The proxy then also forwards a request addressed to that name (matched case-insensitively; a trailing dot is refused in both `--allow-host` and `Host`). That brings back, for this one name, the risk the rule above removes. Unless the hosts file fixes the name on each machine whose browser can reach the proxy, whoever answers the name's lookup can serve a page under the name, then point the name at the proxy, and read the reply to each GET that page sends. On most networks that is the DNS server, and for a single-label or `.local` name it can be any device nearby. An IP address has no lookup, so prefer it wherever the client can use one.
 
-A container reaches the proxy only when the proxy listens on an address the container can reach. The proxy asks its clients for no credentials, so it then forwards for every machine that can reach that address.
+A container reaches the proxy only when the proxy listens on an address the container can reach. The proxy then forwards for every machine that can reach that address; for a remote with a stored token, only for one that sends the local key.
 
 The proxy also answers `403` to a request that carries `Sec-Fetch-Site` or `Origin`. A browser adds `Sec-Fetch-Site` to each request it sends over plain HTTP to `localhost`, a `127.x.x.x` address or `[::1]`, and `Origin` to each POST and WebSocket handshake. A page cannot change or remove either header. Without that rule, a web page in your browser could call the proxy at `127.0.0.1` and use the stored token. So a request from a current browser to one of those addresses gets `403`, whether it comes from the address bar, a page on any site, a `file://` page or a desktop app's page, unless you allow the page's origin as described below.
 
@@ -58,11 +77,12 @@ To let a page call the proxy, allow its origin when you add the remote, written 
 $ ./teerminator remote add localhost:12345 https://example.com/v2/ --allow-origin http://localhost:3000
 ```
 
-The proxy then forwards a request whose only `Origin` header is exactly that origin. A request that carries `Sec-Fetch-Site` and no `Origin`, such as an image, still gets `403`. Every page of an allowed origin can use the stored token: that includes a script injected into the page, and another program that later serves pages on the same port. The origin of a desktop app, such as `tauri://localhost` or `app://-`, is shared by every app built the same way.
+The proxy then forwards a request whose only `Origin` header is exactly that origin. A request that carries `Sec-Fetch-Site` and no `Origin`, such as an image, still gets `403`. A page of an allowed origin that sends the local key can use the stored token, and the key a page holds is readable by every page of its origin: that includes a script injected into the page, and another program that later serves pages on the same port. The origin of a desktop app, such as `tauri://localhost` or `app://-`, is shared by every app built the same way.
 
 - A plain `http` origin is accepted only for `localhost` or a loopback address, because anyone on the network path can imitate one on another machine.
 - The value `null`, which a browser sends as the `Origin` of a `file://` page, is refused. So are a `file://` origin and a wildcard.
 - The origin of a desktop app or a browser extension is written exactly as the app sends it.
+- A CORS preflight (`OPTIONS` with `Access-Control-Request-Method`) carries no credential, so the proxy forwards it from an allowed origin without the local key and without the stored token.
 - The proxy adds no CORS headers of its own. The remote's headers pass through, and they decide whether the page can read a reply. The request is forwarded with the token whether or not the page can read the reply.
 - Removing an allowed origin does not close a WebSocket that its page already opened. Restart the daemon to close it.
 

@@ -50,14 +50,14 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 		out = os.Stdout
 	}
 
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:   "start",
 		Short: "Start the verifying proxy daemon",
 		Long:  `Start the verifying proxy daemon, binding local ports and forwarding traffic to configured remote TEE endpoints and only accepting attested responses.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
+			cfg, err := loadWithLocalKeys(out, name)
 			if err != nil {
-				return fmt.Errorf("loading config: %w", err)
+				return err
 			}
 
 			if len(cfg.Remotes) == 0 {
@@ -69,6 +69,7 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 
 			d := &daemon{
 				reattest: reattest,
+				name:     name,
 				out:      out,
 				tunnels:  make(map[string]runningTunnel),
 			}
@@ -92,11 +93,33 @@ func newStartCmd(name string, opts StartOptions) *cobra.Command {
 			return nil
 		},
 	}
+	return cmd
+}
+
+// loadWithLocalKeys loads the config and saves a new local key for each remote
+// that stores a token without one, as a config written by an older version does.
+func loadWithLocalKeys(out io.Writer, name string) (*config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, fmt.Errorf("loading config: %w", err)
+	}
+	added := cfg.AddMissingLocalKeys()
+	if len(added) == 0 {
+		return cfg, nil
+	}
+	if err := cfg.Save(); err != nil {
+		return nil, fmt.Errorf("saving new local keys: %w", err)
+	}
+	for _, local := range added {
+		fmt.Fprintf(out, "Generated a local key for %s: its clients must now send it. Print it with `%s remote local-key %s`.\n", local, name, local)
+	}
+	return cfg, nil
 }
 
 // daemon owns the running tunnels and keeps them matching the config file.
 type daemon struct {
 	reattest time.Duration
+	name     string // invocation prefix for help text
 	out      io.Writer
 	tunnels  map[string]runningTunnel // keyed by the remote's local address
 }
@@ -165,7 +188,7 @@ func fileStamp(path string) string {
 // reload re-reads the config and reconciles the tunnels against it, logging
 // instead of failing so the daemon survives a bad edit.
 func (d *daemon) reload(ctx context.Context) {
-	cfg, err := config.Load()
+	cfg, err := loadWithLocalKeys(d.out, d.name)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config changed but could not be reloaded: %v\n", err)
 		return

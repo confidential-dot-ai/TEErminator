@@ -74,13 +74,10 @@ func (t *Tunnel) Addr() string { return t.addr }
 // remoteURL so that, e.g., a request to /chat hitting a tunnel configured with
 // https://api.example.com/v1/ is forwarded to https://api.example.com/v1/chat.
 //
-// If token is non-empty it is sent as a Bearer token in the Authorization
-// header of every outgoing request.
-//
 // The provided context controls the tunnel lifetime: cancelling it initiates a
 // graceful shutdown that lets in-flight requests finish for up to 5 seconds.
-func Start(ctx context.Context, localAddr, remoteURL, token string) (*Tunnel, error) {
-	return StartWithOptions(ctx, localAddr, remoteURL, Options{Remote: config.Remote{Token: token}})
+func Start(ctx context.Context, localAddr, remoteURL string) (*Tunnel, error) {
+	return StartWithOptions(ctx, localAddr, remoteURL, Options{})
 }
 
 // proxyGeneratedHeader labels a response TEErminator generates for a proxy-side
@@ -115,6 +112,8 @@ func proxyErrorHandler(rw http.ResponseWriter, req *http.Request, err error) {
 }
 
 // StartWithOptions is Start with explicit attestation enforcement options.
+// When opts.Remote stores a token, a caller must present the remote's local
+// key, and the tunnel sends the token in its place.
 func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Options) (*Tunnel, error) {
 	target, err := url.Parse(remoteURL)
 	if err != nil {
@@ -125,6 +124,10 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	// host:port. Normalise to host:port so net.Listen accepts it.
 	if parsed, err := url.Parse(localAddr); err == nil && parsed.Host != "" {
 		localAddr = parsed.Host
+	}
+
+	if opts.Remote.Token != "" && opts.Remote.LocalKey == "" {
+		return nil, errors.New("the remote stores a token and no local key: `remote local-key` generates one")
 	}
 
 	// INVARIANT: a tunnel runs only with allowed hosts and origins that remote add accepts, also after a hand edit of the config.
@@ -140,15 +143,10 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 		return nil, err
 	}
 
-	token := opts.Remote.Token
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.Out.Host = target.Host
-
-			if token != "" {
-				r.Out.Header.Set("Authorization", "Bearer "+token)
-			}
 		},
 		Transport:    transport,
 		ErrorHandler: proxyErrorHandler,
@@ -161,7 +159,7 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	watchCtx, watchCancel := context.WithCancel(ctx)
 
 	server := &http.Server{
-		Handler: forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, rp)),
+		Handler: forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, forCallersWithTheLocalKey(opts.Remote.Token, opts.Remote.LocalKey, rp))),
 	}
 
 	ln, err := net.Listen("tcp", localAddr)

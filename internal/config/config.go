@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -84,6 +85,9 @@ type Remote struct {
 	Token        string      `json:"token,omitempty"`
 	Mode         AttestMode  `json:"mode,omitempty"`
 	DiscoveryURL string      `json:"discovery_url,omitempty"`
+	// LocalKey is the key a local client presents to have Token sent for it.
+	// A remote that stores a Token has one; see NewLocalKey.
+	LocalKey string `json:"local_key,omitempty"`
 	// ServerName overrides the TLS SNI / certificate name the upstream is
 	// validated against, for when the --remote host has no matching SAN — e.g.
 	// a LoadBalancer reached by raw IP whose cert only carries an internal DNS
@@ -204,6 +208,27 @@ type Remote struct {
 	StaticAllowlist bool     `json:"static_allowlist,omitempty"`
 	InitData        string   `json:"init_data,omitempty"`
 	Pin             *CertPin `json:"pin,omitempty"`
+}
+
+// NewLocalKey returns 32 random bytes, hex-encoded, for Remote.LocalKey.
+func NewLocalKey() string {
+	key := make([]byte, 32)
+	_, _ = rand.Read(key) // never fails: it crashes the program instead
+	return hex.EncodeToString(key)
+}
+
+// AddMissingLocalKeys gives a new local key to each remote that stores a
+// token without one, as a config written before local keys does, and returns
+// the local addresses of those remotes.
+func (c *Config) AddMissingLocalKeys() []string {
+	var added []string
+	for i := range c.Remotes {
+		if c.Remotes[i].Token != "" && c.Remotes[i].LocalKey == "" {
+			c.Remotes[i].LocalKey = NewLocalKey()
+			added = append(added, c.Remotes[i].Local)
+		}
+	}
+	return added
 }
 
 // ParseAttestMode parses an attestation-mode string, normalizing the legacy

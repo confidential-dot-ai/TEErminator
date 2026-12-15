@@ -41,7 +41,7 @@ func TestIsIPAddressOrLocalhost(t *testing.T) {
 func TestTheListenHostNameIsNotForwardedEither(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer backend.Close()
-	tunnel, err := Start(context.Background(), "localhost:0", backend.URL, "stored-token")
+	tunnel, err := StartWithOptions(context.Background(), "localhost:0", backend.URL, Options{Remote: config.Remote{Token: "stored-token", LocalKey: testLocalKey}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,6 +77,7 @@ func TestARequestForAnotherHostIsNotForwarded(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Host = hostHeader
+		req.Header.Set("Authorization", "Bearer "+testLocalKey)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -151,7 +152,7 @@ func TestARequestForAnAllowedHostIsForwarded(t *testing.T) {
 	var received authorizationsReceived
 	backend := httptest.NewServer(http.HandlerFunc(received.keep))
 	defer backend.Close()
-	tunnel := startTunnelOf(t, backend.URL, config.Remote{Token: "stored-token", AllowedHosts: []string{"host.docker.internal"}})
+	tunnel := startTunnelOf(t, backend.URL, config.Remote{Token: "stored-token", LocalKey: testLocalKey, AllowedHosts: []string{"host.docker.internal"}})
 	_, port, err := net.SplitHostPort(tunnel.Addr())
 	if err != nil {
 		t.Fatal(err)
@@ -241,7 +242,7 @@ func startTunnelOf(t *testing.T, backendURL string, remote config.Remote) *Tunne
 	return tunnel
 }
 
-// statusOf sends one request to the tunnel, addressed to hostHeader when one is given.
+// statusOf sends one request with the local key to the tunnel, addressed to hostHeader when one is given.
 func statusOf(t *testing.T, tunnel *Tunnel, method, hostHeader string, headers http.Header) int {
 	t.Helper()
 	req, err := http.NewRequest(method, "http://"+tunnel.Addr()+"/v1/models", nil)
@@ -251,6 +252,7 @@ func statusOf(t *testing.T, tunnel *Tunnel, method, hostHeader string, headers h
 	if hostHeader != "" {
 		req.Host = hostHeader
 	}
+	req.Header.Set("Authorization", "Bearer "+testLocalKey)
 	for name, values := range headers {
 		req.Header[name] = values
 	}

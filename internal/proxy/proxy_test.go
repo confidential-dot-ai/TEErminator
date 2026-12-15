@@ -33,11 +33,18 @@ import (
 	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/armtls"
 )
 
+// testLocalKey is the local key startTunnel gives a remote that stores a token.
+const testLocalKey = "test-local-key"
+
 // startTunnel is a test helper that creates a tunnel pointing at backend and
 // registers cleanup to stop it when the test finishes.
 func startTunnel(t *testing.T, ctx context.Context, backendURL, token string) *Tunnel {
 	t.Helper()
-	tunnel, err := Start(ctx, "127.0.0.1:0", backendURL, token)
+	remote := config.Remote{Token: token}
+	if token != "" {
+		remote.LocalKey = testLocalKey
+	}
+	tunnel, err := StartWithOptions(ctx, "127.0.0.1:0", backendURL, Options{Remote: remote})
 	if err != nil {
 		t.Fatalf("Start tunnel: %v", err)
 	}
@@ -180,7 +187,12 @@ func TestBearerTokenInjection(t *testing.T) {
 
 	tunnel := startTunnel(t, ctx, backend.URL, "my-secret-token")
 
-	resp, err := http.Get("http://" + tunnel.Addr())
+	req, err := http.NewRequest(http.MethodGet, "http://"+tunnel.Addr(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testLocalKey)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("GET: %v", err)
 	}
@@ -277,7 +289,7 @@ func TestContextCancellation(t *testing.T) {
 	defer backend.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	tunnel, err := Start(ctx, "127.0.0.1:0", backend.URL, "")
+	tunnel, err := Start(ctx, "127.0.0.1:0", backend.URL)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -320,7 +332,7 @@ func TestStopGraceful(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	tunnel, err := Start(ctx, "127.0.0.1:0", backend.URL, "")
+	tunnel, err := Start(ctx, "127.0.0.1:0", backend.URL)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -575,7 +587,7 @@ func TestUnknownAttestationModeRejected(t *testing.T) {
 
 func TestInvalidRemoteURL(t *testing.T) {
 	ctx := context.Background()
-	_, err := Start(ctx, "127.0.0.1:0", "://bad-url", "")
+	_, err := Start(ctx, "127.0.0.1:0", "://bad-url")
 	if err == nil {
 		t.Fatal("expected error for invalid remote URL, got nil")
 	}

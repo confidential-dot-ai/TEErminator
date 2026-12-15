@@ -63,6 +63,7 @@ func TestARequestMarkedByABrowserIsNotForwarded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		req.Header.Set("Authorization", "Bearer "+testLocalKey)
 		for name, value := range headers {
 			req.Header.Set(name, value)
 		}
@@ -169,7 +170,7 @@ func TestARequestFromAnAllowedOriginIsForwarded(t *testing.T) {
 		received.keep(w, r)
 	}))
 	defer backend.Close()
-	tunnel := startTunnelOf(t, backend.URL, config.Remote{Token: "stored-token", AllowedOrigins: []string{"http://localhost:3000"}})
+	tunnel := startTunnelOf(t, backend.URL, config.Remote{Token: "stored-token", LocalKey: testLocalKey, AllowedOrigins: []string{"http://localhost:3000"}})
 	_, port, err := net.SplitHostPort(tunnel.Addr())
 	if err != nil {
 		t.Fatal(err)
@@ -191,13 +192,18 @@ func TestARequestFromAnAllowedOriginIsForwarded(t *testing.T) {
 		t.Fatalf("the remote received requests the origin allowance does not cover with Authorization %q, want no request", got)
 	}
 
-	// A page sends its preflight with OPTIONS before a POST, and reads with GET.
+	// A page sends its preflight with OPTIONS and no credential before a POST, and reads with GET.
 	for _, method := range []string{http.MethodOptions, http.MethodPost, http.MethodGet} {
 		req, err := http.NewRequest(method, "http://"+tunnel.Addr()+"/v1/models", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header = fromAnAllowedPage.Clone()
+		if method == http.MethodOptions {
+			req.Header.Set("Access-Control-Request-Method", http.MethodPost)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+testLocalKey)
+		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -210,9 +216,9 @@ func TestARequestFromAnAllowedOriginIsForwarded(t *testing.T) {
 			t.Errorf("%s from a page of the allowed origin came back with Access-Control-Allow-Origin %q, want the remote's %q", method, got, "*")
 		}
 	}
-	wantToken := []string{"Bearer stored-token", "Bearer stored-token", "Bearer stored-token"}
+	wantToken := []string{"", "Bearer stored-token", "Bearer stored-token"}
 	if got := received.soFar(); !slices.Equal(got, wantToken) {
-		t.Errorf("the remote received requests from the allowed origin with Authorization %q, want three with the stored token", got)
+		t.Errorf("the remote received requests from the allowed origin with Authorization %q, want the preflight without a token and two with the stored token", got)
 	}
 }
 

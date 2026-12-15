@@ -14,6 +14,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +136,7 @@ func TestLoadAcceptsEveryWrittenKey(t *testing.T) {
 	cfg := &Config{
 		Remotes: []Remote{{
 			Local: "127.0.0.1:8080", Remote: "https://lb.example/", Auth: AuthToken, Status: StatusVerified,
-			Token: "t", Mode: AttestEndpoint, DiscoveryURL: "https://d", ServerName: "s",
+			Token: "t", LocalKey: "k", Mode: AttestEndpoint, DiscoveryURL: "https://d", ServerName: "s",
 			Measurements: []string{hex.EncodeToString(sha384("a1"))}, WorkloadName: "api", AllowlistPath: "/a", ImageManifestPath: "/i",
 			ExpectedRTMR3: "r", MinTCB: &TCBFloor{Bootloader: 1}, TDXTCBStatus: []string{"UpToDate"},
 			RouteDigests: []string{"ab"}, RouteOperatorKeys: []string{"k"},
@@ -334,4 +336,27 @@ func TestLoadMigratesCertFingerprints(t *testing.T) {
 func sha384(seed string) []byte {
 	sum := sha512.Sum384([]byte(seed))
 	return sum[:]
+}
+
+func TestAddMissingLocalKeys(t *testing.T) {
+	cfg := &Config{Remotes: []Remote{
+		{Local: "127.0.0.1:1", Token: "t"},
+		{Local: "127.0.0.1:2", Token: "t", LocalKey: "kept"},
+		{Local: "127.0.0.1:3"},
+	}}
+	if added := cfg.AddMissingLocalKeys(); !slices.Equal(added, []string{"127.0.0.1:1"}) {
+		t.Errorf("AddMissingLocalKeys() = %q, want only the remote with a token and no key", added)
+	}
+	if key := cfg.Remotes[0].LocalKey; !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(key) {
+		t.Errorf("new local key = %q, want 32 bytes in hex", key)
+	}
+	if key := cfg.Remotes[1].LocalKey; key != "kept" {
+		t.Errorf("existing local key = %q, want it kept", key)
+	}
+	if key := cfg.Remotes[2].LocalKey; key != "" {
+		t.Errorf("local key of a remote without a token = %q, want none", key)
+	}
+	if first, second := NewLocalKey(), NewLocalKey(); first == second {
+		t.Error("NewLocalKey returned the same key twice")
+	}
 }

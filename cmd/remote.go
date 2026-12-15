@@ -54,7 +54,9 @@ func newRemoteCmd(name string) *cobra.Command {
 		Short: "Manage remote TEE proxy endpoints",
 	}
 	remoteCmd.AddCommand(newRemoteAddCmd(name))
-	remoteCmd.AddCommand(newRemoteAuthCmd())
+	remoteCmd.AddCommand(newRemoteAuthCmd(name))
+	remoteCmd.AddCommand(newRemoteLocalKeyCmd(name))
+	remoteCmd.AddCommand(newRemoteRotateLocalKeyCmd(name))
 	remoteCmd.AddCommand(newRemoteRmCmd())
 	remoteCmd.AddCommand(newRemoteLsCmd())
 	return remoteCmd
@@ -518,7 +520,7 @@ func absPath(flag, path string) (string, error) {
 	return abs, nil
 }
 
-func newRemoteAuthCmd() *cobra.Command {
+func newRemoteAuthCmd(name string) *cobra.Command {
 	return &cobra.Command{
 		Use:   "auth <local-addr|index> <token-file|-  for stdin>",
 		Short: "Set a bearer token for a remote endpoint",
@@ -554,15 +556,79 @@ func newRemoteAuthCmd() *cobra.Command {
 
 			r.Auth = config.AuthToken
 			r.Token = token
+			if r.LocalKey == "" {
+				r.LocalKey = config.NewLocalKey()
+			}
 
 			if err := cfg.Save(); err != nil {
 				return fmt.Errorf("saving config: %w", err)
 			}
 
-			fmt.Printf("Token set for %s\n", r.Local)
+			fmt.Fprintf(cmd.OutOrStdout(), "Token set for %s. Its clients must send its local key; print it with `%s remote local-key %s`.\n", r.Local, name, r.Local)
 			return nil
 		},
 	}
+}
+
+func newRemoteLocalKeyCmd(name string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "local-key <local-addr|index>",
+		Short: "Print the key a local client sends to use a remote's stored token",
+		Long: `Print the local key of a remote that stores a token. A client sends it as
+Authorization: Bearer <key> or x-api-key: <key>, where an SDK puts its API key.
+The proxy refuses a request without it and sends the stored token in its place.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, r, err := remoteWithToken(args[0], name)
+			if err != nil {
+				return err
+			}
+			if r.LocalKey == "" {
+				r.LocalKey = config.NewLocalKey()
+				if err := cfg.Save(); err != nil {
+					return fmt.Errorf("saving config: %w", err)
+				}
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), r.LocalKey)
+			return err
+		},
+	}
+}
+
+func newRemoteRotateLocalKeyCmd(name string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "rotate-local-key <local-addr|index>",
+		Short: "Replace a remote's local key, so clients holding the old one are refused",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, r, err := remoteWithToken(args[0], name)
+			if err != nil {
+				return err
+			}
+			r.LocalKey = config.NewLocalKey()
+			if err := cfg.Save(); err != nil {
+				return fmt.Errorf("saving config: %w", err)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Rotated the local key for %s; a running daemon takes it on its next reload. Print it with `%s remote local-key %s`.\n", r.Local, name, r.Local)
+			return nil
+		},
+	}
+}
+
+// remoteWithToken returns the config and the remote key selects, which must store a token.
+func remoteWithToken(key, name string) (*config.Config, *config.Remote, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading config: %w", err)
+	}
+	r := cfg.FindByKey(key)
+	if r == nil {
+		return nil, nil, fmt.Errorf("no remote found for %q", key)
+	}
+	if r.Token == "" {
+		return nil, nil, fmt.Errorf("remote %s stores no token, so it has no local key: its clients send their own credential. Store a token with `%s remote auth`", r.Local, name)
+	}
+	return cfg, r, nil
 }
 
 func newRemoteRmCmd() *cobra.Command {
