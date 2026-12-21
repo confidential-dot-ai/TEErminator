@@ -14,5 +14,9 @@ func ServeStdio(ctx context.Context, version string) error {
 	if err != nil {
 		return fmt.Errorf("reserving stdout for MCP: %w", err)
 	}
+	if protocolOut != os.Stdout {
+		// The transport has stopped writing, so a close error loses nothing.
+		defer func() { _ = protocolOut.Close() }()
+	}
 	return New(version).Run(ctx, &mcp.IOTransport{Reader: os.Stdin, Writer: protocolOut})
 }
