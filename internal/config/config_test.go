@@ -410,6 +410,7 @@ func TestPrintableURL(t *testing.T) {
 		{"https://lb.example/v1", "https://lb.example/v1"},
 		{"https://user:userinfo-secret@lb.example:8443/v1?key=query-secret#fragment-secret", "https://lb.example:8443/v1"},
 		{"https://user:userinfo-secret@lb.example:port", MalformedURL},
+		{"https://lb.example/models/a%2Fb?key=query-secret", "https://lb.example/models/a%2Fb"},
 	} {
 		if got := (Remote{Remote: tc.remote}).PrintableURL(); got != tc.want {
 			t.Errorf("PrintableURL(%q) = %q, want %q", tc.remote, got, tc.want)

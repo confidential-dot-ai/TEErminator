@@ -238,7 +238,7 @@ func (r Remote) PrintableURL() string {
 	if err != nil {
 		return MalformedURL
 	}
-	return (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path}).String()
+	return (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path, RawPath: target.RawPath}).String()
 }
 
 // Cert is a stored trust anchor, keyed by Fingerprint rather than CommonName:
