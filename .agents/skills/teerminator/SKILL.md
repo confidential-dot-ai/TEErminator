@@ -56,8 +56,9 @@ with it, follow the README and say in your hand-off that this file is stale.
 | `teerminator certs rm <fingerprint\|common name>` | Removes one |
 | `teerminator allowlist fetch <local-addr> -o <file> [--pin]` | Saves the allowlist named by the cluster's attestation |
 
-The config file is `teerminator/config.json` under `$XDG_CONFIG_HOME`, or `~/.config`
-when that is unset.
+The config file is `teerminator/config.json` in the user config directory:
+`$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS,
+`%AppData%` on Windows.
 
 `remote add` refuses a remote URL that does not parse, that lacks an `http` or `https`
 scheme or a host, or that carries a user or password: store a token with
@@ -71,7 +72,8 @@ seconds; a config file that fails to load leaves it on the old pins.
 ## Use a remote
 
 ```sh
-teerminator remote add 127.0.0.1:8080 https://api.example.com/ --mode attest-lb --measurements <hex>
+teerminator remote add 127.0.0.1:8080 https://api.example.com/ --mode attest-lb \
+    --measurements <hex> --route-digest <hex>
 teerminator remote auth 127.0.0.1:8080 - < token-file
 teerminator status
 teerminator start
@@ -183,7 +185,8 @@ Two pins that do not behave like the others:
 - **`certs add <mesh-ca.pem>` applies to every remote.** Once a CA is stored, an
   attest-lb remote passes as `specific-cluster` when its mesh CA is one of the stored
   CAs, and fails with `mesh_ca_not_pinned` otherwise. A stored CA is also a trusted
-  TLS root for remotes without a mode and for ACME front doors.
+  TLS root for remotes without a mode and for ACME front doors. A root that anchors
+  an ACME front door's serving certificate is TLS trust only, not a mesh CA pin.
 - **`allowlist fetch --pin` trusts what it fetches.** It saves the allowlist that the
   cluster's own attestation names and replaces any existing pin without comparing
   the two. Under `deployment-class`, that is the allowlist of whichever cluster
@@ -219,8 +222,9 @@ certificate must be named by its public hostname, in the URL or with
 
 A 503 `router_digest_changed`, `route_digest_changed` or `binding_expired` from the
 router is routine. TEErminator drops the verdict and sends the request once more
-under a new attestation, when the request has no body or one of at most 1 MiB. A
-larger body gets the 503: retry once.
+under a new attestation, when the request has no body, or one of at most 1 MiB that
+was sent whole. Otherwise the 503 reaches you: retry once. A second refusal in a row
+counts as a failed attestation, so wait a second before you retry again.
 
 A 429 or 503 from a front door that is shedding load reaches you with its
 `Retry-After`. Wait that long, then retry.
