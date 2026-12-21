@@ -47,7 +47,7 @@ with it, follow the README and say in your hand-off that this file is stale.
 | `teerminator remote auth <local-addr\|index> <token-file\|->` | Stores a bearer token; `-` reads stdin |
 | `teerminator remote ls` | Lists remotes with their last checked status |
 | `teerminator remote rm <local-addr\|index>` | Removes a remote |
-| `teerminator status` | Verifies every remote now; exits non-zero when any is `Failed` |
+| `teerminator status` | Verifies every remote now; exits non-zero when any is `Failed`, or `Partial` without `--allow-partial` |
 | `teerminator start` | Runs the proxy in the foreground until interrupted |
 | `teerminator certs add <ca.pem>` | Stores a CA certificate |
 | `teerminator certs` | Lists stored CA certificates |
@@ -77,14 +77,16 @@ unverified connection.
 
 Each attestation binds the exact serving certificate, and forwarded connections must
 present that certificate. A verdict is reused for up to one minute, and never past
-the certificate's expiry. A failed attestation is also kept for that minute.
+the certificate's expiry. A failed attestation is kept for one second, then two,
+four and so on, up to that minute. Requests during that time fail without
+attesting again.
 
 ## Read a verdict
 
 | Status | Means | Do |
 |---|---|---|
 | `Verified` | Every configured check passed | Proceed |
-| `Partial` | The checks passed but a property is unproven. The detail names it. The proxy still forwards | Proceed, and tell the user what is unproven |
+| `Partial` | The checks passed but a property is unproven. The detail names it. The proxy refuses the request, unless the remote was added with `--allow-partial` | Tell the user what is unproven, and add the pin that proves it. Pass `--allow-partial` only when the user asks |
 | `Untrusted` | The remote has no attestation mode. Nothing attests the workload | Do not send confidential data |
 | `Failed` | An `attest-lb` check failed, a `ta-cert` remote is configured, or a remote without a mode is unreachable | Report the detail |
 
@@ -92,7 +94,8 @@ The detail line below the table carries the rest:
 
 - `deployment-class`: the mesh CA was derived from the evidence. This is an expected
   front door under your pins, on any cluster that satisfies them.
-- `specific-cluster`: the mesh CA equals one stored with `certs add`.
+- `specific-cluster`: the mesh CA equals one stored with `certs add`, or the one a
+  `--ta-images` remote reads from the cluster's operator-signed chain.
 - `ca-vouched`: the mesh CA, and not the hardware, vouches for the value (workload
   name, allowlist digest, sandbox ID, component set).
 
@@ -113,6 +116,7 @@ Start from the platform, then add what the user needs to be sure of.
 | A C8s component set | `--component-set <version>[@sha256:<hex>]` | Mesh CA |
 | These exact routes | `--route-digest <hex,...>` | Hardware, against your pin |
 | Routes the operator signed | `--route-operator-key <pem>` | Hardware, plus the operator's signature |
+| Every cluster pin, read from what the router publishes | `--ta-images <file> --operator-keys <pem>` | Hardware, plus the operator's signature |
 | The policies a TDX node enforced since boot | `--operator-pkey <pem>` with `--pin-policy <sha256:hex\|file>`, or with `--trust-operator --trust-operator-key <pem>` | Hardware, plus your pin or the operator's signature |
 
 `--operator-pkey` fixes where the node's policy record starts. `--trust-operator-key`
@@ -121,24 +125,37 @@ verdict stays `Partial` unless the detail also reads `specific-cluster`, because
 policy the front door's certificate was issued under is `ca-vouched`. The README's
 "Policy history" section has the details.
 
+Two gaps leave a verdict `Partial`, and the proxy refuses it:
+
+- No route pin: none of `--route-digest`, `--route-operator-key`, `--ta-images`, or
+  `--operator-pkey` on a remote whose URL has a DNS name. Nothing proves where the
+  router sends the traffic.
+- A node that lists measured policies that no policy pin judged.
+
+`--ta-images` takes the node images, mesh CA, allowlist, route digest and accepted
+policies from the chain the router publishes, and needs `--operator-keys`. It refuses
+`--measurements`, `--image-manifest`, `--rtmr`, `--expected-rtmr3`, `--operator-pkey`,
+`--allowlist`, `--route-digest`, `--route-operator-key`, `--pin-policy`,
+`--trust-operator` and `--min-tcb`.
+
 Rules that fail closed:
 
-- Attest-lb needs one measurement pin: `--measurements` or `--image-manifest`, not
-  both.
+- Attest-lb needs exactly one measurement pin: `--measurements`, `--image-manifest`
+  or `--ta-images`.
 - A TDX pin against SNP evidence, or `--min-tcb` against TDX evidence, is an error.
 - `--operator-pkey`, `--expected-rtmr3` and `--rtmr 3=` each need `--image-manifest`.
 
 Two pins that do not behave like the others:
 
-- **`certs add <mesh-ca.pem>` does not require a match.** A cluster with another
-  mesh CA still passes as `deployment-class`. To rely on one particular cluster,
-  check that the detail reads `specific-cluster`. A stored CA applies to every
-  remote, and is also a trusted TLS root for remotes without a mode and for ACME
-  front doors.
+- **`certs add <mesh-ca.pem>` applies to every remote.** Once a CA is stored, an
+  attest-lb remote passes as `specific-cluster` when its mesh CA is one of the stored
+  CAs, and fails with `mesh_ca_not_pinned` otherwise. A stored CA is also a trusted
+  TLS root for remotes without a mode and for ACME front doors.
 - **`allowlist fetch --pin` trusts what it fetches.** It saves the allowlist that the
   cluster's own attestation names and replaces any existing pin without comparing
   the two. Under `deployment-class`, that is the allowlist of whichever cluster
-  satisfied your pins. The document is `ca-vouched`.
+  satisfied your pins. The document is `ca-vouched`. On a `--ta-images` remote it
+  exits with an error.
 
 A front door reached by IP address serves a certificate for an internal name.
 `--server-name` defaults to `c8s-tls-lb.c8s-system.svc` for an IP URL. A front door
@@ -159,6 +176,7 @@ or with `--server-name`. Take that hostname from the user or the operator.
 | `TCB status ... is not accepted` | Intel rates the node's platform, TDX module or quoting enclave outside your `--tdx-tcb-status` list | Report the status. Do not widen the list |
 | `DCAP verification failed: unable to receive` | TEErminator could not fetch Intel's collateral. This says nothing about the node | Check that this machine reaches `api.trustedservices.intel.com`, then retry. Report it if it lasts |
 | `is set but the evidence platform is` | A TDX-only or SNP-only pin is set and the node runs on the other platform | Report it, and ask which platform the cluster runs on |
+| `mesh_ca_not_pinned` | The cluster's mesh CA is none of the CAs stored with `certs add` | Report it. Do not add the CA yourself |
 | `policy_history_absent` | The quoted RTMR[3] equals your pinned value, so no policy was measured after it. The node does not measure policies, has not loaded one yet, or the pin is a later register value and not the bare seed | Retry once, then report it with the pinned value. Without the policy pin this passes with no warning, so remove the pin only if the user asks |
 | `policy_history_not_pinned` | The node enforced a policy since boot, or the mesh certificate was issued under one, that is not in your pins | Report the digest |
 | `policy_history_unsigned` | A policy carries no operator signature your keys verify, or TEErminator could not fetch the policy or its signature | Report the digest and the rest of the detail |
@@ -167,5 +185,9 @@ or with `--server-name`. Take that hostname from the user or the operator.
 | A hostname or certificate chain error on an ACME front door | `--server-name` is not the hostname on the certificate, or the chain is not trusted | Use the hostname the user or operator names, never the one the server presented. An error with the right name is a finding |
 
 A 503 `router_digest_changed`, `route_digest_changed` or `binding_expired` from the
-router is routine. That request gets the 503, TEErminator drops the verdict, and the
-next request attests again. Retry once.
+router is routine. TEErminator drops the verdict and sends the request once more
+under a new attestation, when the request has no body or one of at most 1 MiB. A
+larger body gets the 503: retry once.
+
+A 429 or 503 from a front door that is shedding load reaches you with its
+`Retry-After`. Wait that long, then retry.
