@@ -472,7 +472,7 @@ func validateRemoteURL(remoteURL string) error {
 	if err != nil {
 		return fmt.Errorf("invalid <remote-url>: %w", err)
 	}
-	if (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" {
+	if (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" {
 		return errors.New("invalid <remote-url>: it needs an http or https scheme and a host")
 	}
 	if target.User != nil {

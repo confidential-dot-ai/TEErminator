@@ -156,6 +156,7 @@ func TestRemoteAddRefusesURLsItCannotUse(t *testing.T) {
 		"malformed": {"https://user:hunter/two@lb.example", "invalid <remote-url>: malformed URL"},
 		"no scheme": {"lb.example/v1", "needs an http or https scheme and a host"},
 		"no host":   {"https:///v1", "needs an http or https scheme and a host"},
+		"port only": {"https://:443/v1", "needs an http or https scheme and a host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
