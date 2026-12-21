@@ -105,7 +105,8 @@ The detail line below the table carries the rest:
 - `ca-vouched`: the mesh CA, and not the hardware, vouches for the value (workload
   name, allowlist digest, sandbox ID, component set).
 
-Report any warning in the detail to the user.
+A `Verified` or `Partial` verdict can carry a warning. `status` prints it after
+`WARNING:`, and `check_remotes` returns it as `warning`. Report it to the user.
 
 ## Ask over MCP
 
