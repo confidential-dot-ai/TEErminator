@@ -19,6 +19,8 @@ trust mode, route digest and how it was checked, or the failure reason) are prin
 are persisted so `remote ls` shows the last checked status. `status` exits non-zero
 when any remote is `Failed`, or `Partial` without `--allow-partial`, so scripts and CI
 can rely on its exit code.
+`status --json` prints the same results as a JSON array instead of the table, one object
+per remote with `local`, `remote`, `mode`, `status` and `detail`, and exits the same way.
 
 ```
 $ ./teerminator status
