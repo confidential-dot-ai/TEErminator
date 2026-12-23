@@ -122,8 +122,8 @@ The staging root provides chain trust for the acme check only. It is not a mesh-
   LP(SHA-256(mesh_leaf_DER)) || LP(SHA-256(mesh_CA_DER)) || LP(route_digest))`, recomputed from the **exact
   serving certificate observed on that very connection** and the bundle's `route_digest`
   (`LP(x)` is the 4-byte big-endian length of `x` followed by `x`); the mesh-leaf key's proof of
-  possession over the same transcript; that the mesh leaf chains to the committed mesh
-  CA; and that the serving leaf follows the attested mode's trust rule. In `ta` (Trust Authority) mode it
+  possession over the same transcript; that the committed mesh CA is self-signed and the
+  mesh leaf chains to it; and that the serving leaf follows the attested mode's trust rule. In `ta` (Trust Authority) mode it
   chains to the mesh CA. In `acme` mode it passes WebPKI chain and hostname validation.
   The verdict is then **pinned to the exact
   serving-leaf DER** (not just its key): a substituted certificate — even one reusing the
