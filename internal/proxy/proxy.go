@@ -128,6 +128,14 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 		localAddr = parsed.Host
 	}
 
+	// INVARIANT: a tunnel runs only with allowed hosts and origins that remote add accepts, also after a hand edit of the config.
+	if err := ValidateAllowedHosts(opts.Remote.AllowedHosts); err != nil {
+		return nil, err
+	}
+	if err := ValidateAllowedOrigins(opts.Remote.AllowedOrigins); err != nil {
+		return nil, err
+	}
+
 	transport, err := newH3Transport(target, opts)
 	if err != nil {
 		return nil, err
@@ -154,7 +162,7 @@ func StartWithOptions(ctx context.Context, localAddr, remoteURL string, opts Opt
 	watchCtx, watchCancel := context.WithCancel(ctx)
 
 	server := &http.Server{
-		Handler: rp,
+		Handler: forAllowedHostsOnly(opts.Remote.AllowedHosts, forNonBrowsersOrAllowedOrigins(opts.Remote.AllowedOrigins, rp)),
 	}
 
 	ln, err := net.Listen("tcp", localAddr)
