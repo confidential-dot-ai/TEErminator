@@ -26,7 +26,7 @@ func TestRemoteAddStoresTheServerNameItWasGiven(t *testing.T) {
 		{"IP remote, --server-name", []string{"--server-name", "router.example"}, "router.example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://192.0.2.1/"}, tc.args...))
 			if err := cmd.Execute(); err != nil {
@@ -117,7 +117,7 @@ func TestRemoteAddRefusesWorkloadPinsWithoutAttestLB(t *testing.T) {
 	for _, pin := range pins {
 		for modeName, modeArgs := range modes {
 			t.Run(pin[0]+" with "+modeName, func(t *testing.T) {
-				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				useTempConfigDir(t)
 				cmd := newRemoteAddCmd("teerm")
 				cmd.SetArgs(slices.Concat([]string{"127.0.0.1:8080", "https://lb.example"}, modeArgs, pin))
 				cmd.SilenceUsage = true
@@ -172,7 +172,7 @@ func TestValidateRTMR3Flag(t *testing.T) {
 // TestRemoteAddBlankRTMR3 checks that a whitespace-only --expected-rtmr3 is
 // judged as the empty value it is stored as, not as an RTMR[3] seed.
 func TestRemoteAddBlankRTMR3(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	manifest := filepath.Join(t.TempDir(), "manifest.json")
 	body := `{"mrtd":"` + strings.Repeat("1a", 48) + `","rtmr1":"` + strings.Repeat("2b", 48) + `","rtmr2":"` + strings.Repeat("3c", 48) + `"}`
 	if err := os.WriteFile(manifest, []byte(body), 0o600); err != nil {
@@ -201,7 +201,7 @@ func TestRemoteAddMeasurementsLength(t *testing.T) {
 		{"blank", " ", "--measurements entry"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs([]string{"127.0.0.1:8080", "https://lb.example", "--mode", "attest-lb", "--measurements", tc.entry})
 			cmd.SilenceUsage = true
@@ -307,7 +307,7 @@ func TestRemoteAddOperatorPkeyVerifiesRoutes(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs(append([]string{"127.0.0.1:8080", tc.remote, "--mode", "attest-lb",
 				"--image-manifest", manifest, "--operator-pkey", keyFile}, tc.extra...))
@@ -340,11 +340,7 @@ func TestRemoteAddWorkloadName(t *testing.T) {
 		{"trailing newline", "api\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// os.UserConfigDir reads a different variable on each OS.
-			dir := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", dir)
-			t.Setenv("HOME", dir)
-			t.Setenv("AppData", dir)
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs([]string{"127.0.0.1:8080", "https://lb.example", "--mode", "attest-lb", "--measurements", strings.Repeat("ab", 48), "--workload", tc.workload})
 			cmd.SilenceUsage = true
@@ -395,7 +391,7 @@ func TestRemoteAddComponentSet(t *testing.T) {
 		{"sha384 digest", []string{"--component-set", "0.43.0@sha384:" + strings.Repeat("ab", 48)}, nil, "--component-set"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://lb.example", "--mode", "attest-lb", "--measurements", strings.Repeat("ab", 48)}, tc.args...))
 			cmd.SilenceUsage = true
@@ -452,7 +448,7 @@ func TestRemoteAddReleaseSeed(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://192.0.2.1/", "--mode", "attest-lb",
 				"--image-manifest", manifest, "--expected-rtmr3", strings.Repeat("ab", 48)}, tc.extra...))
@@ -500,7 +496,7 @@ func TestRemoteAddAllowedHostsAndOrigins(t *testing.T) {
 		{"a plain http origin on another machine", []string{"--allow-origin", "http://chat.example"}, nil, nil, "--allow-origin"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://lb.example"}, tc.args...))
 			cmd.SilenceUsage = true

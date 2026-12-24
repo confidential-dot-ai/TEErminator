@@ -21,7 +21,7 @@ import (
 // as one single-certificate entry per certificate, skips the ones already
 // stored, and stores nothing when any certificate is refused.
 func TestCertsAddStoresEachCertificate(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	a, b, c := namedCAPEM(t, "c8s Mesh CA"), namedCAPEM(t, "c8s Mesh CA"), namedCAPEM(t, "other CA")
 
 	add := func(pemData string) error {
@@ -84,7 +84,7 @@ func TestCertsAddStoresEachCertificate(t *testing.T) {
 // certificate as already stored when its entry, written by an earlier
 // version, holds the whole file.
 func TestCertsAddRefusesUnusableEntry(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	bundle := namedCAPEM(t, "a") + namedCAPEM(t, "b")
 	cfg, err := config.Load()
 	if err != nil {

@@ -19,6 +19,21 @@ import (
 	"time"
 )
 
+// useTempConfigDir points the config file at a temporary directory and
+// returns its path. os.UserConfigDir reads a different variable on each OS.
+func useTempConfigDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", dir)
+	t.Setenv("AppData", dir)
+	path, err := Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestParseAttestMode(t *testing.T) {
 	for _, tc := range []struct {
 		in         string
@@ -44,13 +59,12 @@ func TestParseAttestMode(t *testing.T) {
 // TestLoadNormalizesLegacyAttestMode: configs written before the endpoint split
 // carry mode "attest"; Load must surface them as "attest-lb".
 func TestLoadNormalizesLegacyAttestMode(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+	path := useTempConfigDir(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","auth":"None","status":"Unknown","mode":"attest"}]}`)
-	if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -69,13 +83,12 @@ func TestLoadNormalizesLegacyAttestMode(t *testing.T) {
 // TestLoadKeepsRemovedCDSCertModeAsWritten: a stored cds-cert is not read as
 // ta-cert, so the proxy refuses it as a mode it does not know.
 func TestLoadKeepsRemovedCDSCertModeAsWritten(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+	path := useTempConfigDir(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","auth":"None","status":"Unknown","mode":"cds-cert"}]}`)
-	if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,13 +104,12 @@ func TestLoadKeepsRemovedCDSCertModeAsWritten(t *testing.T) {
 // TestTACertModeRoundTrip: the Trust Authority certificate mode loads and
 // saves as written.
 func TestTACertModeRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+	path := useTempConfigDir(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte(`{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","mode":"ta-cert"}]}`)
-	if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load()
@@ -130,12 +142,11 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 		{"trailing object", `{"remotes":[]} {}`, "trailing data"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", dir)
-			if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+			path := useTempConfigDir(t)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), []byte(tc.raw), 0o600); err != nil {
+			if err := os.WriteFile(path, []byte(tc.raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.wantKey) {
@@ -148,7 +159,7 @@ func TestLoadRejectsUnknownKeys(t *testing.T) {
 // TestLoadAcceptsEveryWrittenKey round-trips a remote with every field set, so
 // nothing Save writes is refused on the next Load.
 func TestLoadAcceptsEveryWrittenKey(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	cfg := &Config{
 		Remotes: []Remote{{
 			Local: "127.0.0.1:8080", Remote: "https://lb.example/", Auth: AuthToken, Status: StatusVerified,
@@ -356,9 +367,8 @@ func TestFindCertsAndRemove(t *testing.T) {
 // TestLoadMigratesCertFingerprints: a config written by the CN-keyed store has
 // certs without fingerprints; Load must fill them in from the PEM.
 func TestLoadMigratesCertFingerprints(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+	path := useTempConfigDir(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	pemData := caCertPEM(t, "c8s Mesh CA")
@@ -372,7 +382,7 @@ func TestLoadMigratesCertFingerprints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 

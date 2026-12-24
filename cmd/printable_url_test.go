@@ -62,10 +62,7 @@ func assertNamesRemoteWithoutCredentials(t *testing.T, what, output, printable s
 }
 
 func TestStatusAndRemoteLsPrintNoURLCredentials(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("AppData", dir)
+	useTempConfigDir(t)
 	remote, printable := remoteWithURLCredentials(t, "127.0.0.1:8080")
 	if err := (&config.Config{Remotes: []config.Remote{remote}}).Save(); err != nil {
 		t.Fatal(err)
@@ -118,7 +115,7 @@ func TestRemoteAddRefusesURLsItCannotUse(t *testing.T) {
 		"port only": {"https://:443/v1", "needs an http or https scheme and a host"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			useTempConfigDir(t)
 			cmd := newRemoteAddCmd("teerm")
 			cmd.SetArgs([]string{"127.0.0.1:8080", tc.remoteURL})
 			cmd.SilenceUsage = true
@@ -136,7 +133,7 @@ func TestRemoteAddRefusesURLsItCannotUse(t *testing.T) {
 }
 
 func TestRemoteAddPrintsNoURLQuery(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	cmd := newRemoteAddCmd("teerm")
 	cmd.SetArgs([]string{"127.0.0.1:8080", "https://lb.example/v1?key=query-secret"})
 	output := printedToStdout(t, func() {
