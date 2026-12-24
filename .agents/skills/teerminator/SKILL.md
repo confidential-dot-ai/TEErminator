@@ -50,7 +50,7 @@ with it, follow the README and say in your hand-off that this file is stale.
 | `teerminator remote auth <local-addr\|index> <token-file\|->` | Stores a bearer token; `-` reads stdin |
 | `teerminator remote ls` | Lists remotes with their last checked status |
 | `teerminator remote rm <local-addr\|index>` | Removes a remote |
-| `teerminator status [--timeout <duration>]` | Verifies every remote now; exits non-zero when any is `Failed`, or `Partial` without `--allow-partial` |
+| `teerminator status [--timeout <duration>] [--json]` | Verifies every remote now; exits non-zero when any is `Failed`, or `Partial` without `--allow-partial`. `--json` prints a JSON array instead of the table, one object per remote with `local`, `remote`, `mode`, `status`, `detail` and `warning`; prefer it when a program reads the result |
 | `teerminator start` | Runs the proxy in the foreground until interrupted |
 | `teerminator certs add <ca.pem>` | Stores a CA certificate |
 | `teerminator certs` | Lists stored CA certificates |

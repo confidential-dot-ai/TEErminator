@@ -140,11 +140,11 @@ func printStatusJSON(out io.Writer, remotes []config.Remote, results []proxy.Che
 	checked := make([]checkedRemote, len(remotes))
 	for i, r := range remotes {
 		checked[i] = checkedRemote{
-			Local:  r.Local,
-			Remote: r.PrintableURL(),
-			Mode:   modeName(r),
-			Status: results[i].Status,
-			Detail: results[i].Detail,
+			Local:   r.Local,
+			Remote:  r.PrintableURL(),
+			Mode:    modeName(r),
+			Status:  results[i].Status,
+			Detail:  results[i].Detail,
 			Warning: results[i].Warning,
 		}
 	}
