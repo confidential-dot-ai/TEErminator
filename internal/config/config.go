@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -54,12 +55,9 @@ const (
 	// AttestTACert fetches and pins the Trust Authority certificate before
 	// trusting the connection.
 	AttestTACert AttestMode = "ta-cert"
-	// AttestCDSCert is the pre-rename spelling of AttestTACert. It stays
-	// accepted and is stored as given, so older binaries still read it.
-	AttestCDSCert AttestMode = "cds-cert"
 )
 
-// CertPin records a certificate pinned by a cds-cert bootstrap so later sessions
+// CertPin records a certificate pinned by a ta-cert bootstrap so later sessions
 // trust the same cert without re-fetching.
 type CertPin struct {
 	SHA256   string `json:"sha256"`
@@ -87,8 +85,8 @@ type Remote struct {
 	// ServerName overrides the TLS SNI / certificate name the upstream is
 	// validated against, for when the --remote host has no matching SAN — e.g.
 	// a LoadBalancer reached by raw IP whose cert only carries an internal DNS
-	// SAN (`c8s-tls-lb.c8s-system.svc`). The connection still dials the URL host;
-	// only the certificate identity is checked against this name (like
+	// SAN. The connection still dials the URL host; only the certificate
+	// identity is checked against this name (like
 	// `curl --resolve <name>:<port>:<ip>`). Pair with a `certs add <ca.pem>`
 	// trust anchor so the chain also verifies.
 	ServerName   string   `json:"server_name,omitempty"`
@@ -154,8 +152,9 @@ type Remote struct {
 	// HOST_DATA, TDX MR_CONFIG_ID, PCR[8] on Azure), as 64 hex chars: the
 	// SHA-256 of the init-data document.
 	InitDataDigest string `json:"init_data_digest,omitempty"`
-	// SandboxID pins the CRI pod sandbox ID CDS stamped on the committed mesh
-	// leaf (OID 1.3.6.1.4.1.66378.1.4). CA-vouched, like WorkloadName.
+	// SandboxID pins the CRI pod sandbox ID the Trust Authority stamped on
+	// the committed mesh leaf (OID 1.3.6.1.4.1.66378.1.4). CA-vouched, like
+	// WorkloadName.
 	SandboxID string `json:"sandbox_id,omitempty"`
 	// ComponentSets pins the component set the Trust Authority stamped on the
 	// committed mesh leaf (OID 1.3.6.1.4.1.66378.1.11), each as
@@ -174,9 +173,10 @@ type Remote struct {
 	// release statements of seed: pinned policies verify under, offline.
 	SigstoreTrustedRoot string `json:"sigstore_trusted_root,omitempty"`
 	// TrustOperator accepts every policy in the node's replayed history, and
-	// the one the mesh leaf was issued under, whose document CDS stores with
-	// a write token signed under TrustOperatorKeys. Exclusive with
-	// PinnedPolicies; requires an RTMR[3] seed and TrustOperatorKeys.
+	// the one the mesh leaf was issued under, whose document the Trust
+	// Authority stores with a write token signed under TrustOperatorKeys.
+	// Exclusive with PinnedPolicies; requires an RTMR[3] seed and
+	// TrustOperatorKeys.
 	TrustOperator bool `json:"trust_operator,omitempty"`
 	// TrustOperatorKeys holds the PEM ECDSA public keys TrustOperator accepts
 	// signatures from, one PUBLIC KEY block per entry.
@@ -213,11 +213,32 @@ func ParseAttestMode(s string) (mode AttestMode, normalized, ok bool) {
 	switch AttestMode(s) {
 	case legacyAttestEndpoint:
 		return AttestEndpoint, true, true
-	case AttestNone, AttestEndpoint, AttestTACert, AttestCDSCert:
+	case AttestNone, AttestEndpoint, AttestTACert:
 		return AttestMode(s), false, true
 	default:
 		return "", false, false
 	}
+}
+
+// MalformedURL stands in for a remote URL that does not parse, wherever one is printed.
+const MalformedURL = "(malformed URL)"
+
+// INVARIANT: the error repeats no part of raw, which can hold credentials.
+func ParseRemoteURL(raw string) (*url.URL, error) {
+	target, err := url.Parse(raw)
+	if err != nil {
+		return nil, errors.New("malformed URL")
+	}
+	return target, nil
+}
+
+// PrintableURL is the remote URL without its userinfo, query and fragment, which can hold credentials.
+func (r Remote) PrintableURL() string {
+	target, err := ParseRemoteURL(r.Remote)
+	if err != nil {
+		return MalformedURL
+	}
+	return (&url.URL{Scheme: target.Scheme, Host: target.Host, Path: target.Path, RawPath: target.RawPath}).String()
 }
 
 // Cert is a stored trust anchor, keyed by Fingerprint rather than CommonName:

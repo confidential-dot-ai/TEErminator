@@ -16,27 +16,31 @@ import (
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
 )
 
-func TestDefaultServerName(t *testing.T) {
-	tests := []struct {
-		name          string
-		remoteURL     string
-		explicit      string
-		want          string
-		wantDefaulted bool
+func TestRemoteAddStoresTheServerNameItWasGiven(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
 	}{
-		{"IP remote, no override", "https://100.107.26.45:32123/", "", defaultC8sServerName, true},
-		{"IPv6 remote, no override", "https://[2001:db8::1]:443/", "", defaultC8sServerName, true},
-		{"DNS remote, no override", "https://api.example.com/v1/", "", "", false},
-		{"IP remote, explicit override wins", "https://100.107.26.45:32123/", "lb.internal", "lb.internal", false},
-		{"explicit IP override disables the default", "https://100.107.26.45:32123/", "100.107.26.45", "100.107.26.45", false},
-		{"unparseable URL", "://bad", "", "", false},
-	}
-	for _, tc := range tests {
+		{"IP remote, no --server-name", nil, ""},
+		{"IP remote, --server-name", []string{"--server-name", "router.example"}, "router.example"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, defaulted := defaultServerName(tc.remoteURL, tc.explicit)
-			if got != tc.want || defaulted != tc.wantDefaulted {
-				t.Errorf("defaultServerName(%q, %q) = (%q, %v), want (%q, %v)",
-					tc.remoteURL, tc.explicit, got, defaulted, tc.want, tc.wantDefaulted)
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			cmd := newRemoteAddCmd("teerm")
+			cmd.SetArgs(append([]string{"127.0.0.1:8080", "https://192.0.2.1/"}, tc.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(cfg.Remotes) != 1 {
+				t.Fatalf("stored %d remotes, want 1", len(cfg.Remotes))
+			}
+			if got := cfg.Remotes[0].ServerName; got != tc.want {
+				t.Errorf("stored server_name = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -97,31 +101,46 @@ func TestValidateImageManifestFlag(t *testing.T) {
 	}
 }
 
-// TestValidatePinModes covers the pin/mode guard: a platform pin stored on a
-// remote no verifier will ever read looks configured and silently protects
-// nothing, so it is refused at add time rather than at some later verification
-// that never runs.
-func TestValidatePinModes(t *testing.T) {
-	flags := []string{"--measurements", "--image-manifest", "--expected-rtmr3", "--operator-pkey", "--rtmr", "--init-data", "--sandbox-id",
-		"--component-set", "--min-tcb", "--tdx-tcb-status", "--route-digest", "--route-operator-key", "--routes-floor",
-		"--pin-policy", "--sigstore-trusted-root", "--trust-operator", "--trust-operator-key"}
-	all := make([]pinFlag, len(flags))
-	for i, f := range flags {
-		all[i] = pinFlag{f, "x"}
+func TestRemoteAddRefusesWorkloadPinsWithoutAttestLB(t *testing.T) {
+	allowlist, err := filepath.Abs(filepath.Join("..", "internal", "verifier", "testdata", "componentsets", "allowlist.json"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := validatePinModes(config.AttestEndpoint, all); err != nil {
-		t.Fatalf("validatePinModes(attest-lb, every pin) = %v, want nil", err)
+	pins := [][]string{
+		{"--workload", "c8s-router"},
+		{"--allowlist", allowlist},
 	}
-	if err := validatePinModes(config.AttestNone, []pinFlag{{"--min-tcb", ""}}); err != nil {
-		t.Fatalf("validatePinModes(no mode, no pins) = %v, want nil", err)
+	modes := map[string][]string{
+		"no mode": nil,
+		"ta-cert": {"--mode", "ta-cert"},
 	}
-	for _, mode := range []config.AttestMode{config.AttestNone, config.AttestTACert, config.AttestCDSCert} {
-		for _, f := range flags {
-			err := validatePinModes(mode, []pinFlag{{f, "x"}})
-			if err == nil || !strings.Contains(err.Error(), f) {
-				t.Errorf("validatePinModes(%q, %s) = %v, want an error naming %s", mode, f, err, f)
-			}
+	for _, pin := range pins {
+		for modeName, modeArgs := range modes {
+			t.Run(pin[0]+" with "+modeName, func(t *testing.T) {
+				t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+				cmd := newRemoteAddCmd("teerm")
+				cmd.SetArgs(slices.Concat([]string{"127.0.0.1:8080", "https://lb.example"}, modeArgs, pin))
+				cmd.SilenceUsage = true
+				if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), pin[0]+" requires --mode attest-lb") {
+					t.Fatalf("remote add %s with %s = %v, want it refused", pin[0], modeName, err)
+				}
+				cfg, err := config.Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(cfg.Remotes) != 0 {
+					t.Errorf("a refused remote was stored: %+v", cfg.Remotes)
+				}
+			})
 		}
+	}
+}
+
+// pflag takes a back-quoted word in a usage string as the name of the flag's value.
+func TestServerNameHelpNamesItsValue(t *testing.T) {
+	usages := newRemoteAddCmd("teerm").Flags().FlagUsages()
+	if !strings.Contains(usages, "--server-name string ") {
+		t.Errorf("--server-name help does not name its value \"string\":\n%s", usages)
 	}
 }
 

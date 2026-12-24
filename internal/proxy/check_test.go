@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,6 +62,38 @@ func TestCheckRemote(t *testing.T) {
 		}
 	})
 
+	t.Run("no mode, redirecting -> Untrusted, and the target is not contacted", func(t *testing.T) {
+		var targetHits atomic.Int32
+		redirectTarget := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			targetHits.Add(1)
+		}))
+		defer redirectTarget.Close()
+		redirecting := httptest.NewTLSServer(http.RedirectHandler(redirectTarget.URL, http.StatusFound))
+		defer redirecting.Close()
+
+		res := CheckRemote(ctx, config.Remote{Remote: redirecting.URL}, caFor(t, redirecting))
+		if res.Status != config.StatusUntrusted {
+			t.Errorf("status = %s (%s), want Untrusted: the remote answered", res.Status, res.Detail)
+		}
+		if n := targetHits.Load(); n != 0 {
+			t.Errorf("the redirect target received %d requests, want 0", n)
+		}
+	})
+
+	t.Run("no mode, with a pin -> Failed, and the remote is not contacted", func(t *testing.T) {
+		var hits atomic.Int32
+		pinned := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+		defer pinned.Close()
+
+		res := CheckRemote(ctx, config.Remote{Remote: pinned.URL, WorkloadName: "api"}, caFor(t, pinned))
+		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, "--workload requires --mode attest-lb") {
+			t.Errorf("status = %s (%s), want Failed naming the pin that needs attest-lb", res.Status, res.Detail)
+		}
+		if n := hits.Load(); n != 0 {
+			t.Errorf("the remote received %d requests, want 0", n)
+		}
+	})
+
 	t.Run("attest, backend cannot attest -> Failed", func(t *testing.T) {
 		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestEndpoint}, cas)
 		if res.Status != config.StatusFailed {
@@ -71,10 +104,17 @@ func TestCheckRemote(t *testing.T) {
 		}
 	})
 
-	t.Run("cds-cert (unimplemented) -> Failed", func(t *testing.T) {
-		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestCDSCert}, cas)
+	t.Run("ta-cert (unimplemented) -> Failed", func(t *testing.T) {
+		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: config.AttestTACert}, cas)
 		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, "not implemented") {
 			t.Fatalf("status = %s (%s), want Failed with a not-implemented detail", res.Status, res.Detail)
+		}
+	})
+
+	t.Run("unknown mode -> Failed, named as unknown", func(t *testing.T) {
+		res := CheckRemote(ctx, config.Remote{Remote: backend.URL, Mode: "cds-cert"}, cas)
+		if res.Status != config.StatusFailed || !strings.Contains(res.Detail, `unknown attestation mode "cds-cert"`) {
+			t.Fatalf("status = %s (%s), want Failed naming the unknown mode", res.Status, res.Detail)
 		}
 	})
 
@@ -84,6 +124,13 @@ func TestCheckRemote(t *testing.T) {
 			t.Fatalf("status = %s, want Failed", res.Status)
 		}
 	})
+
+	t.Run("invalid URL -> the detail leaves the URL out", func(t *testing.T) {
+		res := CheckRemote(ctx, config.Remote{Remote: "https://user:userinfo-secret@lb.example:port"}, cas)
+		if res.Status != config.StatusFailed || strings.Contains(res.Detail, "userinfo-secret") {
+			t.Fatalf("status = %s (%s), want Failed without the URL's userinfo", res.Status, res.Detail)
+		}
+	})
 }
 
 func TestVerdictResult(t *testing.T) {
@@ -91,10 +138,21 @@ func TestVerdictResult(t *testing.T) {
 	if got := verdictResult(v, "127.0.0.1:8080"); got.Status != config.StatusVerified {
 		t.Errorf("verdictResult(full) status = %s, want %s", got.Status, config.StatusVerified)
 	}
+	v.Warning = "the guest kernel is unmeasured"
+	warned := verdictResult(v, "127.0.0.1:8080")
+	if warned.Status != config.StatusVerified || warned.Warning != v.Warning || strings.Contains(warned.Detail, v.Warning) {
+		t.Errorf("verdictResult(warned) = %+v, want Verified with the warning in its own field only", warned)
+	}
+	if line := warned.Line(); !strings.HasSuffix(line, " — WARNING: "+v.Warning) {
+		t.Errorf("Line() = %q, want the detail followed by the warning", line)
+	}
 	v.Partial, v.NotProven = true, []string{"the node's policy history"}
 	got := verdictResult(v, "127.0.0.1:8080")
 	if got.Status != config.StatusPartial || !strings.Contains(got.Detail, "NOT PROVEN: the node's policy history") || !strings.Contains(got.Detail, "policy history unchecked") {
 		t.Errorf("verdictResult(partial) = %+v, want Partial naming what is not proven", got)
+	}
+	if got.Warning != v.Warning {
+		t.Errorf("verdictResult(partial) warning = %q, want %q", got.Warning, v.Warning)
 	}
 }
 

@@ -83,17 +83,17 @@ func TestStatusJSONPerVerdict(t *testing.T) {
 		wantJSON string
 		wantErr  string
 	}{
-		{"Verified", config.StatusVerified, attested, `[{"local":"127.0.0.1:8080","remote":"https://a.example/","mode":"attest-lb","status":"Verified","detail":"why"}]`, ""},
-		{"Partial refused", config.StatusPartial, attested, `[{"local":"127.0.0.1:8080","remote":"https://a.example/","mode":"attest-lb","status":"Partial","detail":"why"}]`, "0 of 1 remotes Failed, 1 Partial"},
-		{"Partial allowed", config.StatusPartial, accepted, `[{"local":"127.0.0.1:8080","remote":"https://a.example/","mode":"attest-lb","status":"Partial","detail":"why"}]`, ""},
-		{"Untrusted", config.StatusUntrusted, unattested, `[{"local":"127.0.0.1:8081","remote":"https://b.example/","mode":"None","status":"Untrusted","detail":"why"}]`, ""},
-		{"Failed", config.StatusFailed, unattested, `[{"local":"127.0.0.1:8081","remote":"https://b.example/","mode":"None","status":"Failed","detail":"why"}]`, "1 of 1 remotes Failed"},
-		{"Unknown", config.StatusUnknown, unattested, `[{"local":"127.0.0.1:8081","remote":"https://b.example/","mode":"None","status":"Unknown","detail":"why"}]`, ""},
+		{"Verified", config.StatusVerified, attested, `[{"local":"127.0.0.1:8080","remote":"https://a.example/","mode":"attest-lb","status":"Verified","detail":"why","warning":"caveat"}]`, ""},
+		{"Partial refused", config.StatusPartial, attested, `[{"local":"127.0.0.1:8080","remote":"https://a.example/","mode":"attest-lb","status":"Partial","detail":"why","warning":"caveat"}]`, "0 of 1 remotes Failed, 1 Partial"},
+		{"Partial allowed", config.StatusPartial, accepted, `[{"local":"127.0.0.1:8080","remote":"https://a.example/","mode":"attest-lb","status":"Partial","detail":"why","warning":"caveat"}]`, ""},
+		{"Untrusted", config.StatusUntrusted, unattested, `[{"local":"127.0.0.1:8081","remote":"https://b.example/","mode":"None","status":"Untrusted","detail":"why","warning":"caveat"}]`, ""},
+		{"Failed", config.StatusFailed, unattested, `[{"local":"127.0.0.1:8081","remote":"https://b.example/","mode":"None","status":"Failed","detail":"why","warning":"caveat"}]`, "1 of 1 remotes Failed"},
+		{"Unknown", config.StatusUnknown, unattested, `[{"local":"127.0.0.1:8081","remote":"https://b.example/","mode":"None","status":"Unknown","detail":"why","warning":"caveat"}]`, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			remotes := []config.Remote{tc.remote}
-			results := []proxy.CheckResult{{Status: tc.status, Detail: "why"}}
+			results := []proxy.CheckResult{{Status: tc.status, Detail: "why", Warning: "caveat"}}
 			var out bytes.Buffer
 			if err := printStatusJSON(&out, remotes, results); err != nil {
 				t.Fatal(err)

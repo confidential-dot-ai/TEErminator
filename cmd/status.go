@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -48,7 +47,7 @@ forward to it).`,
 
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
-			results := checkAllRemotes(ctx, cfg)
+			results := proxy.CheckAll(ctx, cfg.Remotes, cfg.Certs)
 
 			if asJSON {
 				err = printStatusJSON(out, cfg.Remotes, results)
@@ -79,20 +78,6 @@ forward to it).`,
 	return cmd
 }
 
-func checkAllRemotes(ctx context.Context, cfg *config.Config) []proxy.CheckResult {
-	results := make([]proxy.CheckResult, len(cfg.Remotes))
-	var wg sync.WaitGroup
-	for i := range cfg.Remotes {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			results[i] = proxy.CheckRemote(ctx, cfg.Remotes[i], cfg.Certs)
-		}()
-	}
-	wg.Wait()
-	return results
-}
-
 // unusableRemotesError counts the remotes the proxy refuses to forward to.
 func unusableRemotesError(remotes []config.Remote, results []proxy.CheckResult) error {
 	failed, refused := 0, 0
@@ -121,7 +106,7 @@ func printStatusTable(out io.Writer, remotes []config.Remote, results []proxy.Ch
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "Local\tRemote\tAuth\tMode\tStatus")
 	for i, r := range remotes {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Local, r.Remote, r.Auth, modeName(r), results[i].Status)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Local, r.PrintableURL(), r.Auth, modeName(r), results[i].Status)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -136,7 +121,7 @@ func printStatusTable(out io.Writer, remotes []config.Remote, results []proxy.Ch
 			fmt.Fprintln(out)
 			details = true
 		}
-		fmt.Fprintf(out, "%s: %s\n", r.Local, results[i].Detail)
+		fmt.Fprintf(out, "%s: %s\n", r.Local, results[i].Line())
 	}
 	return nil
 }
@@ -147,17 +132,20 @@ type checkedRemote struct {
 	Mode   string             `json:"mode"`
 	Status config.TrustStatus `json:"status"`
 	Detail string             `json:"detail"`
+	// Warning is TEErminator's own caveat on a Verified or Partial status.
+	Warning string `json:"warning"`
 }
 
 func printStatusJSON(out io.Writer, remotes []config.Remote, results []proxy.CheckResult) error {
 	checked := make([]checkedRemote, len(remotes))
 	for i, r := range remotes {
 		checked[i] = checkedRemote{
-			Local:  r.Local,
-			Remote: r.Remote,
-			Mode:   modeName(r),
-			Status: results[i].Status,
-			Detail: results[i].Detail,
+			Local:   r.Local,
+			Remote:  r.PrintableURL(),
+			Mode:    modeName(r),
+			Status:  results[i].Status,
+			Detail:  results[i].Detail,
+			Warning: results[i].Warning,
 		}
 	}
 	return json.NewEncoder(out).Encode(checked)

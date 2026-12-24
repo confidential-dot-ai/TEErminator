@@ -112,7 +112,7 @@ func TestFetchAllowlistRetriesOnceOnMismatch(t *testing.T) {
 // no stamped digest to check a served document against, so the fetch refuses
 // rather than downloading bytes nothing vouches for.
 func TestFetchAllowlistRequiresAttestLB(t *testing.T) {
-	for _, mode := range []config.AttestMode{config.AttestNone, config.AttestCDSCert} {
+	for _, mode := range []config.AttestMode{config.AttestNone, config.AttestTACert} {
 		r := attestLBRemote("https://lb.example/")
 		r.Mode = mode
 		_, err := FetchAllowlist(context.Background(), r, nil)

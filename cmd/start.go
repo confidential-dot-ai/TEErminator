@@ -214,11 +214,11 @@ func (d *daemon) reconcile(ctx context.Context, cfg *config.Config) error {
 			ExtraCAs: cfg.Certs,
 		})
 		if err != nil {
-			notStarted = append(notStarted, fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.Remote, err))
+			notStarted = append(notStarted, fmt.Errorf("starting proxy for %s -> %s: %w", r.Local, r.PrintableURL(), err))
 			continue
 		}
-		d.tunnels[r.Local] = runningTunnel{key: desired[r.Local], remote: r.Remote, tunnel: t}
-		fmt.Fprintf(d.out, "Listening on %s -> %s\n", r.Local, r.Remote)
+		d.tunnels[r.Local] = runningTunnel{key: desired[r.Local], remote: r.PrintableURL(), tunnel: t}
+		fmt.Fprintf(d.out, "Listening on %s -> %s\n", r.Local, r.PrintableURL())
 	}
 	return errors.Join(notStarted...)
 }

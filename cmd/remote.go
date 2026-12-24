@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -25,26 +26,6 @@ import (
 	"github.com/confidential-dot-ai/confidential-kubernetes/pkg/workloadname"
 	"github.com/spf13/cobra"
 )
-
-// defaultC8sServerName is the internal DNS SAN a stock c8s TLS LoadBalancer
-// serves. Remotes added by raw IP without --server-name default to it, since
-// an IP-reached c8s LB is the common case and its cert carries no IP SAN.
-const defaultC8sServerName = "c8s-tls-lb.c8s-system.svc"
-
-// defaultServerName returns the ServerName to store for a remote: the explicit
-// override when given, otherwise defaultC8sServerName when remoteURL's host is
-// a raw IP (whose cert can't be expected to match the dial address). The bool
-// reports whether the default was applied.
-func defaultServerName(remoteURL, explicit string) (string, bool) {
-	if explicit != "" {
-		return explicit, false
-	}
-	u, err := url.Parse(remoteURL)
-	if err != nil || net.ParseIP(u.Hostname()) == nil {
-		return "", false
-	}
-	return defaultC8sServerName, true
-}
 
 // newRemoteCmd builds the `remote` command group and its subcommands. name is
 // the invocation prefix used in help-text examples.
@@ -109,25 +90,6 @@ func validateImageManifestFlag(path string) (string, error) {
 	}
 	return abs, nil
 }
-
-// validatePinModes rejects a platform pin stored on a remote that can never
-// enforce it. Only attest-lb verifies hardware evidence, so on any other mode
-// these are inert: the remote reads as configured, and the gap only surfaces
-// much later — if ever — as traffic that was never measured.
-func validatePinModes(mode config.AttestMode, pins []pinFlag) error {
-	if mode == config.AttestEndpoint {
-		return nil
-	}
-	for _, pin := range pins {
-		if pin.value != "" {
-			return fmt.Errorf("%s requires --mode attest-lb: nothing verifies hardware measurements in mode %q, so the pin would be stored but never enforced", pin.flag, mode)
-		}
-	}
-	return nil
-}
-
-// pinFlag is a pin flag and its value, empty when unset.
-type pinFlag struct{ flag, value string }
 
 // validateRTMR3Flag validates the --expected-rtmr3 pin and returns the value to
 // store. Surrounding whitespace is trimmed here, at the flag boundary only: a
@@ -235,10 +197,14 @@ func newRemoteAddCmd(name string) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			localAddr := args[0]
 			remoteURL := args[1]
+			if err := validateRemoteURL(remoteURL); err != nil {
+				return err
+			}
+			printableURL := config.Remote{Remote: remoteURL}.PrintableURL()
 
 			attestMode, normalized, ok := config.ParseAttestMode(mode)
 			if !ok {
-				return fmt.Errorf("invalid --mode %q (want one of: attest-lb, ta-cert, cds-cert, or empty)", mode)
+				return fmt.Errorf("invalid --mode %q (want one of: attest-lb, ta-cert, or empty)", mode)
 			}
 			if normalized {
 				fmt.Printf("Note: --mode attest is now attest-lb; storing mode %q.\n", attestMode)
@@ -246,34 +212,6 @@ func newRemoteAddCmd(name string) *cobra.Command {
 
 			rtmr3Stored, err := validateRTMR3Flag(expectedRTMR3)
 			if err != nil {
-				return err
-			}
-			trust := ""
-			if trustOperator {
-				trust = "true"
-			}
-			if err := validatePinModes(attestMode, []pinFlag{
-				{"--measurements", strings.Join(measurements, ",")},
-				{"--image-manifest", imageManifest},
-				{"--expected-rtmr3", rtmr3Stored},
-				{"--operator-pkey", operatorPkey},
-				{"--rtmr", strings.Join(rtmrs, ",")},
-				{"--init-data", initData},
-				{"--sandbox-id", sandboxID},
-				{"--component-set", strings.Join(componentSets, ",")},
-				{"--min-tcb", minTCB},
-				{"--tdx-tcb-status", strings.Join(tdxTCBStatus, ",")},
-				{"--route-digest", strings.Join(routeDigests, ",")},
-				{"--route-operator-key", strings.Join(routeKeyFiles, ",")},
-				{"--routes-floor", routesFloor},
-				{"--pin-policy", strings.Join(pinPolicies, ",")},
-				{"--sigstore-trusted-root", trustedRoot},
-				{"--trust-operator", trust},
-				{"--trust-operator-key", strings.Join(trustKeyFiles, ",")},
-				{"--ta-images", taImages},
-				{"--operator-keys", operatorKeys},
-				{"--allow-partial", map[bool]string{true: "true"}[allowPartial]},
-			}); err != nil {
 				return err
 			}
 			if len(routeDigests) > 0 && len(routeKeyFiles) > 0 {
@@ -297,7 +235,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			}
 			// The router routes by the Host header, and a manifest names no IP.
 			if u, err := url.Parse(remoteURL); len(routeKeyFiles) > 0 && (err != nil || net.ParseIP(u.Hostname()) != nil) {
-				return fmt.Errorf("--route-operator-key needs a <remote-url> with a DNS name the route manifest routes, not %q", remoteURL)
+				return fmt.Errorf("--route-operator-key needs a <remote-url> with a DNS name the route manifest routes, not %q", printableURL)
 			}
 			if _, err := verifier.ParseTDXTCBStatuses(tdxTCBStatus); err != nil {
 				return fmt.Errorf("--tdx-tcb-status: %w", err)
@@ -353,8 +291,6 @@ func newRemoteAddCmd(name string) *cobra.Command {
 				return fmt.Errorf("--allow-origin: %w", err)
 			}
 
-			serverName, defaulted := defaultServerName(remoteURL, serverName)
-
 			r := config.Remote{
 				Local:              localAddr,
 				Remote:             remoteURL,
@@ -389,6 +325,9 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			}
 			r.SigstoreTrustedRoot = trustedRootStored
 			// INVARIANT: the remote checked here is the remote stored.
+			if err := verifier.RequireAttestLBForPins(r); err != nil {
+				return err
+			}
 			if err := verifier.ValidatePinCombination(r); err != nil {
 				return err
 			}
@@ -396,10 +335,6 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			cfg, err := config.Load()
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
-			}
-			if defaulted {
-				fmt.Printf("Note: %s is reached by IP and no --server-name was given; defaulting the TLS server name to %q (the standard c8s LB SAN). Pass --server-name (e.g. the IP itself, for a cert with an IP SAN) to override.\n",
-					remoteURL, defaultC8sServerName)
 			}
 			if err := cfg.AddRemote(r); err != nil {
 				return err
@@ -409,19 +344,19 @@ func newRemoteAddCmd(name string) *cobra.Command {
 			}
 
 			if r.Mode != config.AttestNone {
-				fmt.Printf("Added %s -> %s (attestation: %s)\n", localAddr, remoteURL, r.Mode)
+				fmt.Printf("Added %s -> %s (attestation: %s)\n", localAddr, printableURL, r.Mode)
 			} else {
-				fmt.Printf("Added %s -> %s\n", localAddr, remoteURL)
+				fmt.Printf("Added %s -> %s\n", localAddr, printableURL)
 			}
 			return nil
 		},
 	}
 
 	f := cmd.Flags()
-	f.StringVar(&mode, "mode", "", "attestation mode: attest-lb (per-handshake attestation binding the exact serving leaf, over ordinary TLS), ta-cert (Trust Authority (CDS) certificate pinning, not yet implemented; cds-cert is an alias), or empty to disable")
+	f.StringVar(&mode, "mode", "", "attestation mode: attest-lb (per-handshake attestation binding the exact serving leaf, over ordinary TLS), ta-cert (Trust Authority certificate pinning, not yet implemented), or empty to disable")
 	f.StringSliceVar(&measurements, "measurements", nil, "accepted launch-digest allowlist (SHA-384, 96 hex chars each), comma-separated; required for attest-lb unless --image-manifest is given (an empty measurement policy is a configuration error, and the two flags are mutually exclusive)")
 	f.StringVar(&discoveryURL, "discovery-url", "", "discovery base URL, reserved for ta-cert (attest-lb always uses the remote's origin)")
-	f.StringVar(&serverName, "server-name", "", fmt.Sprintf("TLS server name (SNI) to validate the upstream certificate against, when the <remote-url> host has no matching SAN — e.g. an LB reached by IP whose cert only has an internal DNS SAN. Defaults to %q when <remote-url> is an IP. Pair with `%s certs add <ca.pem>` to trust the issuing CA", defaultC8sServerName, name))
+	f.StringVar(&serverName, "server-name", "", fmt.Sprintf("TLS server name (SNI) to validate the upstream certificate against, when the <remote-url> host has no matching SAN — e.g. a front door reached by IP whose cert only has a DNS SAN. Pair with '%s certs add <ca.pem>' to trust the issuing CA", name))
 	f.StringVar(&workload, "workload", "", "workload name the committed mesh leaf's matched-workload stamp must carry (attest-lb)")
 	f.StringVar(&allowlistPath, "allowlist", "", "path to a pinned canonical-allowlist JSON file; hashed exactly as read against the stamp's digest, and the stamped name must resolve in it (attest-lb)")
 	f.StringVar(&imageManifest, "image-manifest", "", "build-artifact manifest of the expected TDX guest image (mrtd, rtmr1, rtmr2, each 96 lowercase hex chars, nested under tdx as the confos build writes them or at the top level; published with the image build); all three registers are pinned exactly against this one manifest, so the guest kernel and rootfs are verified rather than only the firmware. Replaces --measurements rather than adding to it. TDX evidence only — with SNP evidence this is a policy error")
@@ -438,7 +373,7 @@ func newRemoteAddCmd(name string) *cobra.Command {
 	f.StringSliceVar(&componentSets, "component-set", nil, "component set the committed mesh leaf must carry (OID 1.3.6.1.4.1.66378.1.11), as <version>[@sha256:<64 lowercase hex>] (repeatable / comma-separated; any one matching passes). With --allowlist, the file's components section must also hold the leaf's set. CA-vouched, like --workload. Requires --mode attest-lb")
 	f.StringSliceVar(&pinPolicies, "pin-policy", nil, "accepted allowlist policies (repeatable / comma-separated), each a sha256:<hex> digest or the path of an allowlist document hashed exactly as read (the bytes GET /allowlist serves), or seed:<release-statement.json>:<tdx|sev-snp>, a C8s release's allowlist seed verified against its signed release statement (see --sigstore-trusted-root): every policy in the node's replayed history, and the one the mesh leaf was issued under, must be one of these. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=); excludes --trust-operator")
 	f.StringVar(&trustedRoot, "sigstore-trusted-root", "", "Sigstore trusted_root.json that a seed: --pin-policy's release statement signature verifies under, offline. Required by, and only valid with, a seed: --pin-policy")
-	f.BoolVar(&trustOperator, "trust-operator", false, "accept every policy in the node's replayed history, and the one the mesh leaf was issued under, only when the Trust Authority (CDS) stores its document with a write token signed under --trust-operator-key: each one is fetched from /allowlist/objects/sha256/<hex>, re-hashed, and its token verified. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=) and --trust-operator-key; excludes --pin-policy")
+	f.BoolVar(&trustOperator, "trust-operator", false, "accept every policy in the node's replayed history, and the one the mesh leaf was issued under, only when the Trust Authority stores its document with a write token signed under --trust-operator-key: each one is fetched from /allowlist/objects/sha256/<hex>, re-hashed, and its token verified. Requires an RTMR[3] seed (--operator-pkey, --expected-rtmr3 or --rtmr 3=) and --trust-operator-key; excludes --pin-policy")
 	f.StringArrayVar(&trustKeyFiles, "trust-operator-key", nil, "PEM file of ECDSA operator public keys --trust-operator accepts signatures from (repeatable). Requires --trust-operator; --route-operator-key does not feed it")
 	f.StringVar(&taImages, "ta-images", "", "measurements config `file` of the Trust Authority images you accept, as 'c8s measurements derive' writes it from a release's ta-guest manifest. On every attestation, read the chain and the Trust Authority's mesh CA evidence the router publishes (/.well-known/c8s/log, /.well-known/c8s/ca-evidence), verify them, and take the mesh CA (no 'certs add' needed), node images, allowlist, route digest and accepted policy history from them. On TDX both quotes are checked against Intel collateral, with --tdx-tcb-status or UpToDate by default. Refuses --measurements, --image-manifest, --rtmr, --expected-rtmr3, --operator-pkey, --allowlist, --route-digest, --route-operator-key, --pin-policy, --trust-operator and --min-tcb. Requires --operator-keys and --mode attest-lb")
 	f.StringVar(&operatorKeys, "operator-keys", "", "PEM bundle of the ECDSA public keys of the operator whose cluster --ta-images accepts: the chain's genesis must be signed by one of them, so a cluster another operator runs on the same Trust Authority image is refused. Required by --ta-images")
@@ -458,6 +393,20 @@ func validateTAImagesFlag(path string) (string, error) {
 		return "", fmt.Errorf("--ta-images: %w", err)
 	}
 	return filepath.Abs(path)
+}
+
+func validateRemoteURL(remoteURL string) error {
+	target, err := config.ParseRemoteURL(remoteURL)
+	if err != nil {
+		return fmt.Errorf("invalid <remote-url>: %w", err)
+	}
+	if (target.Scheme != "http" && target.Scheme != "https") || target.Hostname() == "" {
+		return errors.New("invalid <remote-url>: it needs an http or https scheme and a host")
+	}
+	if target.User != nil {
+		return errors.New("<remote-url> carries a user or password, which TEErminator does not send: store a bearer token with `remote auth`")
+	}
+	return nil
 }
 
 // validateOperatorPkeyFlag checks --operator-pkey holds one P-256 PEM public
@@ -613,7 +562,7 @@ func newRemoteLsCmd() *cobra.Command {
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 			fmt.Fprintln(w, "#\tLocal\tRemote\tAuth\tStatus")
 			for i, r := range cfg.Remotes {
-				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", i+1, r.Local, r.Remote, r.Auth, r.Status)
+				fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\n", i+1, r.Local, r.PrintableURL(), r.Auth, r.Status)
 			}
 			return w.Flush()
 		},

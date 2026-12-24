@@ -97,8 +97,8 @@ type SessionVerdict struct {
 	// never as verified.
 	Partial   bool
 	NotProven []string
-	// SandboxID is the CRI pod sandbox ID CDS stamped on the mesh leaf, ""
-	// when it carries none. CA-vouched, like Stamp.
+	// SandboxID is the CRI pod sandbox ID the Trust Authority stamped on the
+	// mesh leaf, "" when it carries none. CA-vouched, like Stamp.
 	SandboxID string
 	// ComponentSet is the component set the Trust Authority stamped on the
 	// mesh leaf, nil when it carries none. CA-vouched, like Stamp.
@@ -115,6 +115,7 @@ func (v *SessionVerdict) demote(notProven string) {
 }
 
 // addWarning appends w to the verdict's warning, keeping any earlier one.
+// INVARIANT: w holds no text the remote chose; MCP clients are told to trust it.
 func (v *SessionVerdict) addWarning(w string) {
 	if v.Warning != "" {
 		v.Warning += "; "

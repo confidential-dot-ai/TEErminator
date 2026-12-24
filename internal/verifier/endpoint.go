@@ -328,6 +328,8 @@ func (e *EndpointAttester) attest(ctx context.Context) (*SessionVerdict, error) 
 		pinnedCAs = slices.DeleteFunc(slices.Clone(pinnedCAs), func(c *x509.Certificate) bool {
 			return slices.ContainsFunc(anchors, c.Equal)
 		})
+	default:
+		return nil, fmt.Errorf("attest-lb: front_door_mode %q has no serving-leaf trust rule", bundle.FrontDoorMode)
 	}
 
 	// (i) Measurement policy. Without an image manifest the launch-digest
@@ -460,7 +462,7 @@ func (e *EndpointAttester) requestBundle(ctx context.Context, nonceB64 string) (
 				Body:       body,
 			}
 		}
-		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("attest-lb: attestation endpoint returned %d: %q", resp.StatusCode, body)
 	}
 	return resp, nil
 }
@@ -505,6 +507,9 @@ func servedMeshIdentity(bundle attestationBundle) (*x509.Certificate, *x509.Cert
 	committedCA, err := selectCommittedCA(servedCAs, bundle.IdentityProof.MeshCASHA256)
 	if err != nil {
 		return nil, nil, fmt.Errorf("attest-lb: %w", err)
+	}
+	if err := committedCA.CheckSignatureFrom(committedCA); err != nil {
+		return nil, nil, fmt.Errorf("attest-lb: the committed mesh CA is not self-signed: %w", err)
 	}
 
 	// (d) Identity-proof fields must name exactly the parsed certificates.

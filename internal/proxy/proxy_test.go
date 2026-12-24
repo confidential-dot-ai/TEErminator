@@ -538,7 +538,6 @@ func TestPerRemoteAttestationMethods(t *testing.T) {
 		{"none forwards", config.AttestNone, false, true},
 		{"attest fails closed without valid attestation", config.AttestEndpoint, true, true},
 		{"ta-cert (unimplemented) blocks before forwarding", config.AttestTACert, true, false},
-		{"cds-cert (unimplemented) blocks before forwarding", config.AttestCDSCert, true, false},
 	}
 
 	for _, tc := range cases {
@@ -568,8 +567,21 @@ func TestPerRemoteAttestationMethods(t *testing.T) {
 // silently forwarding unverified.
 func TestUnknownAttestationModeRejected(t *testing.T) {
 	target, _ := url.Parse("https://example.com")
-	if _, err := newH3Transport(target, Options{Remote: config.Remote{Mode: "bogus-mode"}}); err == nil {
-		t.Fatal("expected an error for an unrecognised attestation mode")
+	for _, mode := range []config.AttestMode{"bogus-mode", "cds-cert"} {
+		if _, err := newH3Transport(target, Options{Remote: config.Remote{Mode: mode}}); err == nil {
+			t.Fatalf("mode %q: expected an error for an unrecognised attestation mode", mode)
+		}
+	}
+}
+
+func TestARemoteWithAPinOutsideAttestLBDoesNotStart(t *testing.T) {
+	for _, mode := range []config.AttestMode{config.AttestNone, config.AttestTACert} {
+		_, err := StartWithOptions(context.Background(), "127.0.0.1:0", "https://example.com", Options{
+			Remote: config.Remote{Mode: mode, WorkloadName: "api"},
+		})
+		if err == nil || !strings.Contains(err.Error(), "--workload requires --mode attest-lb") {
+			t.Errorf("mode %q with a workload pin: StartWithOptions = %v, want it refused", mode, err)
+		}
 	}
 }
 
@@ -1427,6 +1439,88 @@ func TestFailedAttestationRetriedSoon(t *testing.T) {
 	time.Sleep(1100 * time.Millisecond)
 	if err := get(); err != nil {
 		t.Fatalf("a request after the backoff = %v, want it forwarded under a new attestation", err)
+	}
+}
+
+// rejectingAttester fails every attestation with err.
+type rejectingAttester struct{ err error }
+
+func (a rejectingAttester) Attest(context.Context) (*verifier.SessionVerdict, error) {
+	return nil, a.err
+}
+
+func TestLogsNameTheRemoteWithoutURLCredentials(t *testing.T) {
+	logs := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	var refusal atomic.Value
+	refusal.Store("")
+	backend := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if code := refusal.Load().(string); code != "" {
+			http.Error(w, code, http.StatusServiceUnavailable)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer backend.Close()
+	const remoteURL = "https://user:userinfo-secret@lb.example/v1?key=query-secret"
+	request := func(tr *h3Transport) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", backend.URL, nil)
+		if resp, err := tr.RoundTrip(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	requireLogged := func(message string) {
+		t.Helper()
+		if !strings.Contains(logs.String(), message) {
+			t.Fatalf("no %q line was logged:\n%s", message, logs.String())
+		}
+	}
+
+	passing, _ := refusalTransport(t, backend, bytes.Repeat([]byte{0x42}, 32), strings.Repeat("ab", 32))
+	passing.remote.Remote = remoteURL
+	request(passing)
+	requireLogged("attestation verified")
+	refusal.Store(routesStale)
+	request(passing)
+	requireLogged("its route manifest is stale")
+	refusal.Store(bindingExpired)
+	request(passing)
+	requireLogged("router refused the attested session")
+	requireLogged("retrying the request under a new attestation")
+
+	failing, _ := refusalTransport(t, backend, nil, "")
+	failing.remote.Remote = remoteURL
+	failing.ea = rejectingAttester{errors.New("evidence rejected")}
+	request(failing)
+	requireLogged("attestation verification failed")
+
+	busy, _ := refusalTransport(t, backend, nil, "")
+	busy.remote.Remote = remoteURL
+	busy.ea = rejectingAttester{&verifier.CapacityError{StatusCode: http.StatusTooManyRequests}}
+	request(busy)
+	requireLogged("front door shedding load")
+
+	partial, attester := refusalTransport(t, backend, nil, "")
+	partial.remote.Remote = remoteURL
+	attester.partial = true
+	request(partial)
+	requireLogged("attestation partial")
+
+	outgoing, _ := http.NewRequest("GET", remoteURL, nil)
+	proxyErrorHandler(httptest.NewRecorder(), outgoing, errors.New("upstream reset"))
+	requireLogged("proxy error")
+
+	for line := range strings.Lines(logs.String()) {
+		if strings.Contains(line, "remote=") && !strings.Contains(strings.TrimSuffix(line, "\n")+" ", "remote=https://lb.example/v1 ") {
+			t.Errorf("a log line names the remote by another form than https://lb.example/v1: %s", line)
+		}
+		if strings.Contains(line, "userinfo-secret") || strings.Contains(line, "query-secret") {
+			t.Errorf("a log line repeats a credential from the remote URL: %s", line)
+		}
 	}
 }
 

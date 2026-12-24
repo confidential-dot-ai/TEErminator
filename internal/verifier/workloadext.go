@@ -6,8 +6,8 @@ import (
 	"fmt"
 )
 
-// oidSandboxID is the pod sandbox ID extension CDS stamps on a leaf whose
-// requester presented a sandbox token.
+// oidSandboxID is the pod sandbox ID extension the Trust Authority stamps on a
+// leaf whose requester presented a sandbox token.
 var oidSandboxID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 66378, 1, 4}
 
 // sandboxIDFromCert returns the certificate's sandbox ID, or "" when it
