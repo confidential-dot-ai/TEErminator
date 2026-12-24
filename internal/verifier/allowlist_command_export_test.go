@@ -30,7 +30,11 @@ func RunAllowlistCommandTests(t *testing.T, run func(context.Context, ...string)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			// os.UserConfigDir reads a different variable on each OS.
+			configDir := t.TempDir()
+			t.Setenv("XDG_CONFIG_HOME", configDir)
+			t.Setenv("HOME", configDir)
+			t.Setenv("AppData", configDir)
 			dir := t.TempDir()
 			pinned, out := filepath.Join(dir, "old.json"), filepath.Join(dir, "new.json")
 			if tc.inPlace {

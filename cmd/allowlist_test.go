@@ -134,8 +134,7 @@ func TestAllowlistFetchWritesNothingWhenTheCheckCannotPass(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	cfgDir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+	useTempConfigDir(t)
 	digest := sha512.Sum384([]byte("a1"))
 	writeConfig(t, config.Config{Remotes: []config.Remote{{
 		Local:        "127.0.0.1:8080",
@@ -158,7 +157,7 @@ func TestAllowlistFetchWritesNothingWhenTheCheckCannotPass(t *testing.T) {
 }
 
 func TestAllowlistFetchUnknownRemote(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	cmd := newAllowlistCmd(DefaultName)
 	cmd.SetOut(io.Discard)
 	cmd.SetErr(io.Discard)
@@ -171,15 +170,18 @@ func TestAllowlistFetchUnknownRemote(t *testing.T) {
 // writeConfig stores cfg where config.Load will find it.
 func writeConfig(t *testing.T, cfg config.Config) {
 	t.Helper()
-	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "teerminator")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	path, err := config.Path()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "config.json"), data, 0o600); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

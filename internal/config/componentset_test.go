@@ -22,13 +22,12 @@ func TestLoadChecksComponentSets(t *testing.T) {
 		{"no mode", "", `["0.43.0"]`, `component_set requires mode "attest-lb"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			t.Setenv("XDG_CONFIG_HOME", dir)
-			if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
+			path := useTempConfigDir(t)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			raw := `{"remotes":[{"local":"127.0.0.1:8080","remote":"https://lb.example/","mode":"` + tc.mode + `","component_set":` + tc.sets + `}]}`
-			if err := os.WriteFile(filepath.Join(dir, "teerminator", "config.json"), []byte(raw), 0o600); err != nil {
+			if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			_, err := Load()

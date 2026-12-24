@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -171,7 +170,7 @@ func TestDaemonSkipsARemoteThatCannotStart(t *testing.T) {
 }
 
 func TestStartExitsWhenNoRemoteStarts(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	heldByAnotherProgram, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +192,7 @@ func TestStartExitsWhenNoRemoteStarts(t *testing.T) {
 }
 
 func TestStartServesTheRemotesThatStart(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	useTempConfigDir(t)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	}))
@@ -227,11 +226,7 @@ func TestStartServesTheRemotesThatStart(t *testing.T) {
 // a reload (triggered here via the SIGHUP channel; the mtime poll takes the
 // same path).
 func TestDaemonWatchPicksUpNewRemote(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "teerminator"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	useTempConfigDir(t)
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")

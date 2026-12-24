@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +17,10 @@ const (
 	checkTimeout   = 10 * time.Second
 	maxDetailRunes = 1000
 )
+
+// crypto/x509 names a stored CA that shares its subject with the remote's
+// issuer. It exposes that name only in the error text, quoted with %q.
+var candidateCAName = regexp.MustCompile(`(candidate authority certificate )"(?:[^"\\]|\\.)*"`)
 
 type checkInput struct {
 	Local string `json:"local,omitempty" jsonschema:"local address of the one remote to check, as list_remotes reports it; omit to check every remote"`
@@ -45,7 +51,7 @@ func checkRemotes(ctx context.Context, in checkInput) (checkOutput, error) {
 	remotes := withoutCredentials(selected)
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	results := proxy.CheckAll(ctx, remotes, cfg.Certs)
+	results := proxy.CheckAll(ctx, remotes, withoutNames(cfg.Certs))
 	return checkOutput{Remotes: checkedRemotes(remotes, results)}, nil
 }
 
@@ -82,6 +88,16 @@ func withoutCredentials(remotes []config.Remote) []config.Remote {
 	return stripped
 }
 
+// withoutNames keeps the names of stored CAs out of trust store errors, which
+// still identify an entry by its fingerprint.
+func withoutNames(certs []config.Cert) []config.Cert {
+	unnamed := slices.Clone(certs)
+	for i := range unnamed {
+		unnamed[i].CommonName = ""
+	}
+	return unnamed
+}
+
 func checkedRemotes(remotes []config.Remote, results []proxy.CheckResult) []checkedRemote {
 	checked := make([]checkedRemote, len(remotes))
 	for i, r := range remotes {
@@ -98,6 +114,7 @@ func checkedRemotes(remotes []config.Remote, results []proxy.CheckResult) []chec
 
 // INVARIANT: remote-chosen text reaches the client only through here, bounded and ASCII-quoted.
 func asUntrustedDetail(detail string) string {
+	detail = candidateCAName.ReplaceAllString(detail, "${1}(name withheld)")
 	return strconv.QuoteToASCII(firstRunes(detail, maxDetailRunes))
 }
 

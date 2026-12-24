@@ -48,12 +48,7 @@ func TestStatusExitCode(t *testing.T) {
 
 func useConfig(t *testing.T, remotes []config.Remote) {
 	t.Helper()
-	// os.UserConfigDir reads XDG_CONFIG_HOME on Linux, HOME on macOS
-	// and AppData on Windows.
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("AppData", dir)
+	useTempConfigDir(t)
 	if err := (&config.Config{Remotes: remotes}).Save(); err != nil {
 		t.Fatal(err)
 	}
