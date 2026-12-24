@@ -207,7 +207,9 @@ Two pins that do not behave like the others:
 A front door reached by IP address serves a certificate for a DNS name. Pass that
 name with `--server-name`: it has no default. A front door with a public (ACME)
 certificate must be named by its public hostname, in the URL or with
-`--server-name`. Take the name from the user or the operator.
+`--server-name`. Take the name from the user or the operator. To set it on an
+existing remote, run `remote rm`, then `remote add` with the same pins and
+`--server-name`, then `remote auth` if it had a token.
 
 ## Diagnose a failure
 
@@ -222,7 +224,7 @@ certificate must be named by its public hostname, in the URL or with
 | `REPORTED_TCB ... is lower than`, `below the pinned minimum` | The node's SNP firmware is below your `--min-tcb` floor | Report both values. Do not lower the floor |
 | `TCB status ... is not accepted`, `reported no accepted TCB status` | Intel rates the node's platform, TDX module or quoting enclave outside your `--tdx-tcb-status` list, or no status came back | Report the status. Do not widen the list |
 | `DCAP verification failed: unable to receive` | TEErminator could not fetch Intel's collateral. This says nothing about the node | Check that this machine reaches `api.trustedservices.intel.com`, then retry. Report it if it lasts |
-| `is set but the evidence platform is` | A TDX-only or SNP-only pin is set and the node runs on the other platform | Ask which platform the cluster runs on. If the pins are for the wrong one, add the remote again with that platform's pins. If the platform is the surprise, report it |
+| `is set but the evidence platform is` | A TDX-only or SNP-only pin is set and the node runs on the other platform | Ask which platform the cluster runs on. If the pins are for the wrong one, run `remote rm`, then `remote add` with that platform's pins, then `remote auth` if it had a token. If the platform is the surprise, report it |
 | `mesh_ca_not_pinned` | The cluster's mesh CA is none of the CAs stored with `certs add` | Report it. Do not add the CA yourself |
 | `policy_history_absent` | The quoted RTMR[3] equals your pinned value, so no policy was measured after it. The node does not measure policies, has not loaded one yet, or the pin is a later register value and not the bare seed | Retry once, then report it with the pinned value. Without the policy pin this passes with no warning, so remove the pin only if the user asks |
 | `policy_history_not_pinned` | The node enforced a policy since boot, or the mesh certificate was issued under one, that is not in your pins | Report the digest |
