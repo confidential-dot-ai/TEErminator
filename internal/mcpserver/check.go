@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -45,7 +46,7 @@ func checkRemotes(ctx context.Context, in checkInput) (checkOutput, error) {
 	remotes := withoutCredentials(selected)
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	results := proxy.CheckAll(ctx, remotes, cfg.Certs)
+	results := proxy.CheckAll(ctx, remotes, withoutNames(cfg.Certs))
 	return checkOutput{Remotes: checkedRemotes(remotes, results)}, nil
 }
 
@@ -80,6 +81,16 @@ func withoutCredentials(remotes []config.Remote) []config.Remote {
 		stripped[i] = r
 	}
 	return stripped
+}
+
+// withoutNames keeps the names of stored CAs out of trust store errors, which
+// still identify an entry by its fingerprint.
+func withoutNames(certs []config.Cert) []config.Cert {
+	unnamed := slices.Clone(certs)
+	for i := range unnamed {
+		unnamed[i].CommonName = ""
+	}
+	return unnamed
 }
 
 func checkedRemotes(remotes []config.Remote, results []proxy.CheckResult) []checkedRemote {

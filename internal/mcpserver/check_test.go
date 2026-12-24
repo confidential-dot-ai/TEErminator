@@ -85,6 +85,37 @@ func TestCheckRemotesDialsOnlyTheSelectedRemote(t *testing.T) {
 	}
 }
 
+// TestCheckRemotesWithholdsTheNameOfAnUnusableCA stores two certificates in
+// one entry, which the trust store refuses with an error about that entry.
+func TestCheckRemotesWithholdsTheNameOfAnUnusableCA(t *testing.T) {
+	ts, _ := countingTLSServer(t, okHandler)
+	ca := trustedCert(ts)
+	ca.CommonName = "canamemarker"
+	ca.Fingerprint = strings.Repeat("ab", 32)
+	ca.PEM += ca.PEM
+	writeConfig(t, config.Config{
+		Remotes: []config.Remote{{Local: "127.0.0.1:8080", Remote: ts.URL}},
+		Certs:   []config.Cert{ca},
+	})
+
+	res := call(t, connect(t), "check_remotes", nil)
+
+	if whole := marshalled(t, res); strings.Contains(whole, ca.CommonName) {
+		t.Errorf("result contains the stored CA's name: %s", whole)
+	}
+	var got checkOutput
+	structured(t, res, &got)
+	if len(got.Remotes) != 1 || got.Remotes[0].Status != config.StatusFailed {
+		t.Fatalf("check_remotes = %+v, want one Failed remote", got.Remotes)
+	}
+	detail := got.Remotes[0].UntrustedDetail
+	for _, want := range []string{config.ShortFingerprint(ca.Fingerprint), "holds 2 certificates"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("untrusted_detail = %s, want it to contain %q", detail, want)
+		}
+	}
+}
+
 func TestCheckedRemotesCarryTheVerdictWarning(t *testing.T) {
 	const warning = "the guest kernel is unmeasured"
 	checked := checkedRemotes(
