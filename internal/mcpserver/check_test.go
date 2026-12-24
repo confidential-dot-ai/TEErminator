@@ -1,14 +1,25 @@
 package mcpserver
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha512"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"maps"
+	"math/big"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/confidential-dot-ai/TEErminator/internal/config"
@@ -114,6 +125,87 @@ func TestCheckRemotesWithholdsTheNameOfAnUnusableCA(t *testing.T) {
 			t.Errorf("untrusted_detail = %s, want it to contain %q", detail, want)
 		}
 	}
+}
+
+// TestCheckRemotesWithholdsTheNameOfACandidateCA stores a CA that has the name
+// of the remote's issuer and another key: crypto/x509 names it in its error.
+func TestCheckRemotesWithholdsTheNameOfACandidateCA(t *testing.T) {
+	for name, subject := range map[string]pkix.Name{
+		"common name":  {CommonName: `ca"namemarker`},
+		"organization": {Organization: []string{"canamemarker"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			issuer, issuerKey := newCA(t, subject)
+			leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			leaf, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+				SerialNumber: big.NewInt(2),
+				NotBefore:    time.Now().Add(-time.Hour),
+				NotAfter:     time.Now().Add(time.Hour),
+				IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+			}, issuer, &leafKey.PublicKey, issuerKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ts := httptest.NewUnstartedServer(okHandler)
+			ts.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{leaf}, PrivateKey: leafKey}}}
+			ts.StartTLS()
+			t.Cleanup(ts.Close)
+			stored, _ := newCA(t, subject)
+			writeConfig(t, config.Config{
+				Remotes: []config.Remote{{Local: "127.0.0.1:8080", Remote: ts.URL}},
+				Certs: []config.Cert{{
+					CommonName: subject.CommonName,
+					PEM:        string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: stored.Raw})),
+				}},
+			})
+
+			res := call(t, connect(t), "check_remotes", nil)
+
+			if whole := marshalled(t, res); strings.Contains(whole, "namemarker") {
+				t.Errorf("result contains the stored CA's name: %s", whole)
+			}
+			var got checkOutput
+			structured(t, res, &got)
+			if len(got.Remotes) != 1 || got.Remotes[0].Status != config.StatusFailed {
+				t.Fatalf("check_remotes = %+v, want one Failed remote", got.Remotes)
+			}
+			// Without the candidate clause, this test would not exercise the leak.
+			if detail := got.Remotes[0].UntrustedDetail; !strings.Contains(detail, "candidate authority certificate (name withheld)") {
+				t.Errorf("untrusted_detail = %s, want the candidate CA with its name withheld", detail)
+			}
+		})
+	}
+}
+
+func newCA(t *testing.T, subject pkix.Name) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               subject,
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		// Equal key IDs, so that only the signature tells the two CAs apart.
+		SubjectKeyId: []byte{1},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ca, key
 }
 
 func TestCheckedRemotesCarryTheVerdictWarning(t *testing.T) {

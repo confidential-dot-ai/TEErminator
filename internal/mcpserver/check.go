@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,10 @@ const (
 	checkTimeout   = 10 * time.Second
 	maxDetailRunes = 1000
 )
+
+// crypto/x509 names a stored CA that shares its subject with the remote's
+// issuer. It exposes that name only in the error text, quoted with %q.
+var candidateCAName = regexp.MustCompile(`(candidate authority certificate )"(?:[^"\\]|\\.)*"`)
 
 type checkInput struct {
 	Local string `json:"local,omitempty" jsonschema:"local address of the one remote to check, as list_remotes reports it; omit to check every remote"`
@@ -109,6 +114,7 @@ func checkedRemotes(remotes []config.Remote, results []proxy.CheckResult) []chec
 
 // INVARIANT: remote-chosen text reaches the client only through here, bounded and ASCII-quoted.
 func asUntrustedDetail(detail string) string {
+	detail = candidateCAName.ReplaceAllString(detail, "${1}(name withheld)")
 	return strconv.QuoteToASCII(firstRunes(detail, maxDetailRunes))
 }
 
